@@ -12,31 +12,17 @@ import math
 import shutil
 import re
 import traceback
+from datetime import datetime
 from functools import wraps
+from urllib.parse import urlparse
 
-# Forzar actualización de dependencias críticas en el arranque
+# Forzar actualización de edge-tts en el arranque (necesario por tokens de voz de Microsoft)
 try:
-    print("[Startup] Intentando forzar actualización de edge-tts a >=6.1.12...")
+    print("[Startup] Verificando actualización de edge-tts a >=6.1.12...")
     subprocess.check_call([sys.executable, "-m", "pip", "install", "--upgrade", "edge-tts>=6.1.12"])
     print("[Startup] Actualización de edge-tts completada exitosamente.")
 except Exception as e:
     print(f"[Startup Warning] No se pudo forzar la actualización de edge-tts: {e}")
-
-# Forzar actualización de redis a >=6.1.0 requerido por Celery/Kombu 5.3+
-try:
-    import redis
-    parts = [int(p) for p in redis.__version__.split(".")[:2] if p.isdigit()]
-    if not parts or parts[0] < 6 or (parts[0] == 6 and parts[1] < 1):
-        print(f"[Startup] Redis actual ({redis.__version__}) es menor a 6.1.0. Actualizando a >=6.1.0...")
-        subprocess.check_call([sys.executable, "-m", "pip", "install", "--upgrade", "redis>=6.1.0"])
-        import importlib
-        importlib.reload(redis)
-        print("[Startup] Redis actualizado exitosamente a >=6.1.0.")
-except Exception as e_red:
-    try:
-        subprocess.check_call([sys.executable, "-m", "pip", "install", "--upgrade", "redis>=6.1.0"])
-    except Exception:
-        pass
 
 # Configuración del entorno base
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -75,8 +61,9 @@ OPENROUTER_API_KEY = os.environ.get("OPENROUTER_API_KEY", "").strip()
 OPENROUTER_BASE_URL = os.environ.get("OPENROUTER_BASE_URL", "https://generativelanguage.googleapis.com/v1beta/openai/").strip()
 OPENROUTER_FREE_MODEL = os.environ.get("OPENROUTER_FREE_MODEL", "gemini-3.5-flash-lite").strip()
 OPENROUTER_FALLBACK_MODEL = os.environ.get("OPENROUTER_FALLBACK_MODEL", "gemini-3.5-flash-lite").strip()
-OPENROUTER_REFERER = os.environ.get("OPENROUTER_REFERER", "https://cineparaciegos.com").strip()
-OPENROUTER_TITLE = os.environ.get("OPENROUTER_TITLE", "CineParaCiegos AudescAI").strip()
+OPENROUTER_REFERER = os.environ.get("OPENROUTER_REFERER", "https://audescai.tech").strip()
+OPENROUTER_TITLE = os.environ.get("OPENROUTER_TITLE", "AudescAI").strip()
+PUBLIC_API_URL = os.environ.get("PUBLIC_API_URL", "https://api.audescai.tech").strip().rstrip("/")
 
 # Clave de OpenAI reservada para el servidor.
 # NUNCA debe enviarse al frontend ni guardarse en el navegador del usuario.
@@ -128,10 +115,31 @@ from PIL import Image
 import edge_tts
 from silero_vad import load_silero_vad, get_speech_timestamps, read_audio
 
-# Inicialización de Redis para comunicación entre contenedores
+# Inicialización de Valkey / Redis para comunicación entre contenedores
 import redis
-broker_url = os.environ.get('CELERY_BROKER_URL', 'redis://localhost:6379/0')
-redis_client = redis.Redis.from_url(broker_url)
+
+def obtener_broker_url():
+    raw_url = os.environ.get('CELERY_BROKER_URL', 'redis://localhost:6379/0')
+    return (raw_url or 'redis://localhost:6379/0').strip().strip('"').strip("'")
+
+def enmascarar_broker_url(url):
+    try:
+        parsed = urlparse(url)
+        host = parsed.hostname or "unknown"
+        port = f":{parsed.port}" if parsed.port else ""
+        path = parsed.path or ""
+        return f"{parsed.scheme}://{host}{port}{path}"
+    except Exception:
+        return "redis://<masked>"
+
+broker_url = obtener_broker_url()
+redis_client = redis.Redis.from_url(
+    broker_url,
+    socket_connect_timeout=8,
+    socket_timeout=15,
+    health_check_interval=25,
+    retry_on_timeout=True
+)
 
 def recargar_claves_desde_redis():
     """Carga claves de API globales desde Redis si están disponibles."""
@@ -356,8 +364,8 @@ Mal: 'Un tipo esta triste.'
 app = Flask(__name__)
 CORS(app)
 
-# Configuración de Celery
-broker_url = os.environ.get('CELERY_BROKER_URL', 'redis://localhost:6379/0')
+# Configuración de Celery compatible con Valkey 9 y reconexión automática
+broker_url = obtener_broker_url()
 celery_app = Celery(
     'tu_script',
     broker=broker_url,
@@ -366,7 +374,40 @@ celery_app = Celery(
 celery_app.conf.update(
     task_track_started=True,
     task_time_limit=1800,  # 30 minutos de límite
+    broker_connection_retry_on_startup=True,
+    broker_connection_max_retries=5,
+    broker_transport_options={
+        'socket_timeout': 15,
+        'socket_connect_timeout': 10,
+        'health_check_interval': 25,
+        'retry_on_timeout': True,
+    },
+    redis_backend_health_check_interval=25,
 )
+
+@app.route('/api/health', methods=['GET'])
+def api_health():
+    """Diagnóstico rápido de conectividad entre SERVIDOR_WEB_TECH y Valkey/Celery."""
+    import celery as _cel
+    import kombu as _kom
+    valkey_ok = False
+    valkey_err = None
+    try:
+        valkey_ok = bool(redis_client.ping())
+    except Exception as e_ping:
+        valkey_err = f"{type(e_ping).__name__}: {str(e_ping)}"
+    return jsonify({
+        "status": "ok" if valkey_ok else "degraded",
+        "valkey_connected": valkey_ok,
+        "valkey_error": valkey_err,
+        "broker": enmascarar_broker_url(broker_url),
+        "public_api_url": PUBLIC_API_URL,
+        "versions": {
+            "celery": getattr(_cel, "__version__", "unknown"),
+            "kombu": getattr(_kom, "__version__", "unknown"),
+            "redis_py": getattr(redis, "__version__", "unknown")
+        }
+    }), (200 if valkey_ok else 503)
 
 def encode_image(image_path):
     with open(image_path, "rb") as image_file:
@@ -1611,8 +1652,9 @@ def api_fase1():
         print(f"[Info] Encolando Fase 1: proyecto={proyecto_id}, email={user_email}, role={role}")
         guardar_fase1_status(proyecto_id, "processing")
 
-        # Encolar en Celery con auto-recuperación en caso de VersionMismatch de redis
+        # Encolar tarea en Celery (Valkey/Redis) con diagnóstico explícito y sin modificar paquetes en caliente
         enqueued = False
+        last_celery_err = None
         selected_voice = data.get("voice", "es-ES-AlvaroNeural")
         modo = data.get("modo", "audiodescripcion")
         ocr_enabled = bool(data.get("ocr_enabled", modo == "texto_a_voz"))
@@ -1626,29 +1668,25 @@ def api_fase1():
                 enqueued = True
                 break
             except Exception as e_cel:
-                err_text = str(e_cel).lower()
-                print(f"[Celery Enqueue Warning] Intento {attempt + 1}: {e_cel}")
-                if "versionmismatch" in err_text or "redis" in err_text:
-                    print("[Celery Fix] Actualizando redis a >=6.1.0 en caliente...")
-                    try:
-                        subprocess.check_call([sys.executable, "-m", "pip", "install", "--upgrade", "redis>=6.1.0"])
-                        import redis
-                        import importlib
-                        importlib.reload(redis)
-                    except Exception as e_up:
-                        print(f"[Hot Update Error] {e_up}")
-                    continue
-                else:
-                    try:
-                        procesar_video_task.delay(video_url, api_key, proyecto_id)
-                        enqueued = True
-                        break
-                    except Exception as e_simp:
-                        print(f"[Celery Simple Call Error] {e_simp}")
-                        break
+                last_celery_err = f"{type(e_cel).__name__}: {str(e_cel)}"
+                print(f"[Celery Enqueue Error] Intento {attempt + 1} hacia {enmascarar_broker_url(broker_url)}: {last_celery_err}")
+                try:
+                    celery_app.close()
+                except Exception:
+                    pass
+                time.sleep(0.5)
 
         if not enqueued:
-            raise RuntimeError("No se pudo encolar la tarea en Celery (desajuste de versiones en el worker). El contenedor se está actualizando automáticamente.")
+            safe_err = (last_celery_err or "Error desconocido")
+            if broker_url and "://" in broker_url and "@" in broker_url:
+                # Asegurar que nunca se filtre la contraseña del broker al cliente
+                secret_part = broker_url.split("://", 1)[1].split("@", 1)[0]
+                if secret_part:
+                    safe_err = safe_err.replace(secret_part, "***")
+            guardar_fase1_status(proyecto_id, "error", f"Fallo al encolar en Celery: {safe_err}")
+            raise RuntimeError(
+                f"No se pudo encolar la tarea en Celery ({enmascarar_broker_url(broker_url)}): {safe_err}"
+            )
 
         return jsonify({
             "status": "processing",
@@ -2069,7 +2107,7 @@ def api_upload_video():
             optimizar_video_web(final_file)
 
             final_size = os.path.getsize(final_file)
-            video_url = f"https://api.cineparaciegos.com/videos/{final_filename}"
+            video_url = f"{PUBLIC_API_URL}/videos/{final_filename}"
             print(f"[Upload Video] Video final ensamblado y optimizado: {final_filename} ({final_size} bytes)")
 
             return jsonify({

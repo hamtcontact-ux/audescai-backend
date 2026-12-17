@@ -1,35 +1,47 @@
 version: '3.8'
 
 services:
-  # Servidor Backend Monolítico (Flask)
-  backend:
+  # Servidor Web API (Flask)
+  servidor_web_tech:
     build: .
-    container_name: audescai_backend
+    container_name: SERVIDOR_WEB_TECH
     ports:
       - "5000:5000"
     environment:
+      - CELERY_BROKER_URL=${CELERY_BROKER_URL:-redis://valkey:6379/0}
+      - PUBLIC_API_URL=${PUBLIC_API_URL:-https://api.audescai.tech}
       - OPENAI_API_KEY=${OPENAI_API_KEY}
+      - OPENROUTER_API_KEY=${OPENROUTER_API_KEY}
     volumes:
       - ./CARPETA_VIDEO:/app/CARPETA_VIDEO
       - ./RESULTADOS_AD:/app/RESULTADOS_AD
       - ./TEMP_PROCESAMIENTO:/app/TEMP_PROCESAMIENTO
+    depends_on:
+      - valkey
     restart: always
 
-  # Orquestador de flujos n8n autohospedado en su versión gratuita
-  n8n:
-    image: docker.n8n.io/n8nio/n8n:latest
-    container_name: n8n_orquestador
-    ports:
-      - "5678:5678"
+  # Trabajador en segundo plano (Celery)
+  worker_celery_tech:
+    build: .
+    container_name: WORKER_CELERY_TECH
     environment:
-      - N8N_HOST=localhost
-      - N8N_PORT=5678
-      - N8N_PROTOCOL=http
-      - METRICS_ENABLED=false
+      - CONTAINER_CMD=celery -A tu_script.celery_app worker --loglevel=info --concurrency=2
+      - CELERY_BROKER_URL=${CELERY_BROKER_URL:-redis://valkey:6379/0}
+      - PUBLIC_API_URL=${PUBLIC_API_URL:-https://api.audescai.tech}
+      - OPENAI_API_KEY=${OPENAI_API_KEY}
+      - OPENROUTER_API_KEY=${OPENROUTER_API_KEY}
     volumes:
-      - n8n_data:/home/node/.n8n
-      - ./CARPETA_VIDEO:/data/videos
+      - ./CARPETA_VIDEO:/app/CARPETA_VIDEO
+      - ./RESULTADOS_AD:/app/RESULTADOS_AD
+      - ./TEMP_PROCESAMIENTO:/app/TEMP_PROCESAMIENTO
+    depends_on:
+      - valkey
     restart: always
 
-volumes:
-  n8n_data:
+  # Broker en memoria (Valkey 9, reemplazo directo de Redis; n8n ya no se utiliza)
+  valkey:
+    image: valkey/valkey:9-alpine
+    container_name: valkey_broker
+    ports:
+      - "6379:6379"
+    restart: always
