@@ -333,7 +333,7 @@
                             <span id="plan-badge-large" class="px-2.5 py-1 text-[10px] font-extrabold uppercase rounded-lg bg-zinc-800 text-zinc-300 border border-zinc-700">FREE</span>
                         </div>
                         <p id="plan-description" class="text-xs text-zinc-400 mt-2 max-w-2xl leading-relaxed">
-                            10 minutos de video disponibles para audiodescripción con IA.
+                            15 minutos de video disponibles para audiodescripción con IA.
                         </p>
                         <ul id="plan-features" class="flex flex-wrap gap-2.5 mt-3 text-xs text-zinc-300">
                             <li class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/5 border border-white/5 text-[11px]">
@@ -484,6 +484,11 @@
                     <span class="material-symbols-outlined text-[18px] mt-0.5">check_circle</span>
                     <p class="text-xs font-semibold">Archivo listo para procesar</p>
                 </div>
+                <div class="hidden mt-2 bg-amber-500/10 border border-amber-500/30 text-amber-300 px-3 py-2.5 rounded-xl flex items-start gap-2.5"
+                    id="free-trim-alert">
+                    <span class="material-symbols-outlined text-[18px] mt-0.5 shrink-0">info</span>
+                    <p class="text-xs leading-relaxed" id="free-trim-alert-text">En el Plan Free se procesarán automáticamente los primeros 15 minutos de prueba de tu video.</p>
+                </div>
 
                 <!-- Modo de Procesamiento Exclusivo (Audiodescribir vs De texto a Voz) -->
                 <div class="space-y-1.5 pt-1">
@@ -572,8 +577,8 @@
                             <span id="settings-plan-badge" class="px-2 py-0.5 text-[10px] font-extrabold uppercase rounded bg-zinc-800 text-zinc-300 border border-zinc-700">FREE</span>
                         </div>
                         <div class="text-xs text-on-surface-variant space-y-1">
-                            <p><span class="font-semibold text-on-surface">Tokens:</span> <span id="settings-token-usage">0 / 50,000</span></p>
-                            <p><span class="font-semibold text-on-surface">Equivalencia:</span> <span id="settings-minutes">≈ 10 min</span></p>
+                            <p><span class="font-semibold text-on-surface">Tokens:</span> <span id="settings-token-usage">0 / 450,000</span></p>
+                            <p><span class="font-semibold text-on-surface">Equivalencia:</span> <span id="settings-minutes">≈ 15 min</span></p>
                         </div>
                     </div>
                     <div class="p-4 rounded-xl bg-surface-container-high/60 border border-white/5 space-y-2">
@@ -755,12 +760,14 @@
             const settingsApiKeyStatus = document.getElementById('settings-api-key-status');
 
             const TOKENS_PER_MINUTE = 30000; // 30,000 visión + 200 texto (estimación conservadora)
-            const FREE_TOKENS = 300000;
+            const DEFAULT_FREE_MINUTES = 15.0;
+            const FREE_TOKENS = 450000;
             const PRO_TOKENS = 5436000;
             const PRO_PRICE = 29;
 
             const validExtensions = ['.mp4', '.mkv', '.mov'];
             let videoArchivoReal = null;
+            let selectedVideoDurationSec = 0;
 
             // Auth check & Superadmin / Roles check
             let currentUserProfile = null;
@@ -803,9 +810,9 @@
                 const used = Number(profile?.tokens_used || 0);
                 const total = Number(profile?.tokens_total || (role === 'admin' ? 999999999 : (role === 'premium' ? PRO_TOKENS : FREE_TOKENS)));
                 
-                // Métrica principal: Minutos de Video Reales
+                // Métrica principal: Minutos de Video Reales (15 min por defecto en Free, modificable por Admin: 5m, 10m, 15m, 30m, 1h, 2h...)
                 const usedMinutes = Number(profile?.minutes_used !== undefined ? profile.minutes_used : (profile?.tokens_used ? Math.round((profile.tokens_used / 72200) * 10) / 10 : 0.0));
-                const totalMinutes = Number(profile?.minutes_total || (role === 'admin' ? 999999 : (role === 'premium' ? 180.0 : 10.0)));
+                const totalMinutes = Number(profile?.minutes_total || (role === 'admin' ? 999999 : (role === 'premium' ? 180.0 : DEFAULT_FREE_MINUTES)));
                 const remainingMinutes = Math.max(0.0, Math.round((totalMinutes - usedMinutes) * 10) / 10);
                 const pct = totalMinutes > 0 ? Math.min(100, Math.round((usedMinutes / totalMinutes) * 100)) : 0;
 
@@ -872,7 +879,8 @@
                         planPrice.textContent = '$0 / mes';
                         planBadgeLarge.textContent = 'FREE';
                         planBadgeLarge.className = 'px-2.5 py-1 text-[10px] font-extrabold uppercase rounded-lg bg-zinc-800 text-zinc-300 border border-zinc-700';
-                        planDescription.textContent = '10 minutos de video disponibles para audiodescripción con IA.';
+                        const minLabelClean = Number.isInteger(totalMinutes) ? totalMinutes.toFixed(0) : totalMinutes.toFixed(1);
+                        planDescription.textContent = `${minLabelClean} minutos de video disponibles para audiodescripción con IA.`;
                         if (planFeatures) {
                             planFeatures.innerHTML = `
                                 <li class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/5 border border-white/5 text-[11px]"><span class="material-symbols-outlined text-[14px] text-emerald-400">check_circle</span>Editor completo y subtítulos SRT</li>
@@ -1099,11 +1107,14 @@
                     if (!docSnap.exists) {
                         const initialRole = isSuperAdmin ? "admin" : "free";
                         const initialTokens = isSuperAdmin ? 999999999 : FREE_TOKENS;
+                        const initialMinutes = isSuperAdmin ? 999999 : DEFAULT_FREE_MINUTES;
                         await userRef.set({
                             uid: user.uid,
                             email: user.email,
                             displayName: user.displayName || user.email.split('@')[0],
                             role: initialRole,
+                            minutes_total: initialMinutes,
+                            minutes_used: 0.0,
                             tokens_total: initialTokens,
                             tokens_used: 0,
                             has_api_key: false,
@@ -1117,9 +1128,13 @@
                         } else if (!isSuperAdmin && curData.role === 'admin') {
                             await userRef.update({ role: 'free', updatedAt: firebase.firestore.FieldValue.serverTimestamp() });
                         }
-                        // Auto-actualizar tokens para usuarios free con la cuota nueva de 300,000 (10 min)
-                        if (!isSuperAdmin && curData.role === 'free' && (!curData.tokens_total || curData.tokens_total < FREE_TOKENS)) {
-                            await userRef.update({ tokens_total: FREE_TOKENS, updatedAt: firebase.firestore.FieldValue.serverTimestamp() });
+                        // Inicializar 15 min por defecto solo si el usuario Free aún no tiene minutes_total asignado (respeta si el Admin le puso 5, 10, 30, 60 o 120 min)
+                        if (!isSuperAdmin && curData.role === 'free' && curData.minutes_total === undefined) {
+                            await userRef.update({
+                                minutes_total: DEFAULT_FREE_MINUTES,
+                                tokens_total: Math.max(curData.tokens_total || 0, FREE_TOKENS),
+                                updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+                            });
                         }
                     }
 
@@ -1266,7 +1281,38 @@
                 handleFiles(files);
             }
 
-            function handleFiles(files) {
+            const freeTrimAlert = document.getElementById('free-trim-alert');
+            const freeTrimAlertText = document.getElementById('free-trim-alert-text');
+
+            function probeVideoDurationSec(videoFile) {
+                return new Promise((resolve) => {
+                    try {
+                        const v = document.createElement('video');
+                        v.preload = 'metadata';
+                        const objUrl = URL.createObjectURL(videoFile);
+                        const timer = setTimeout(() => {
+                            URL.revokeObjectURL(objUrl);
+                            resolve(0);
+                        }, 4000);
+                        v.onloadedmetadata = () => {
+                            clearTimeout(timer);
+                            const dur = (v.duration && isFinite(v.duration)) ? v.duration : 0;
+                            URL.revokeObjectURL(objUrl);
+                            resolve(dur);
+                        };
+                        v.onerror = () => {
+                            clearTimeout(timer);
+                            URL.revokeObjectURL(objUrl);
+                            resolve(0);
+                        };
+                        v.src = objUrl;
+                    } catch (_) {
+                        resolve(0);
+                    }
+                });
+            }
+
+            async function handleFiles(files) {
                 if (files.length === 0) return;
 
                 const file = files[0];
@@ -1281,6 +1327,25 @@
                     processBtn.classList.remove('opacity-50', 'cursor-not-allowed');
                     dropZone.classList.add('border-emerald-500/50');
                     dropZone.querySelector('p').textContent = file.name;
+
+                    // Detectar duración real para mostrar aviso amigable en Plan Free si supera los 15 minutos (o su cuota restante)
+                    const durSec = await probeVideoDurationSec(file);
+                    selectedVideoDurationSec = durSec;
+                    const activeUserEmail = (auth.currentUser?.email || '').toLowerCase();
+                    const activeRole = (activeUserEmail === SUPERADMIN_EMAIL.toLowerCase()) ? 'admin' : (currentUserProfile?.role || 'free');
+                    if (activeRole === 'free' && durSec > 0 && videoArchivoReal === file) {
+                        const userTotalMin = Number(currentUserProfile?.minutes_total || DEFAULT_FREE_MINUTES);
+                        const userUsedMin = Number(currentUserProfile?.minutes_used || 0.0);
+                        const availMin = Math.max(0, Math.round((userTotalMin - userUsedMin) * 10) / 10);
+                        const videoMin = Math.round((durSec / 60) * 10) / 10;
+                        if (availMin > 0 && durSec > (availMin * 60 + 2)) {
+                            const cleanAvail = Number.isInteger(availMin) ? availMin.toFixed(0) : availMin.toFixed(1);
+                            if (freeTrimAlertText) {
+                                freeTrimAlertText.innerHTML = `Tu video dura <strong>${videoMin} min</strong>. En el <strong>Plan Free</strong> se procesarán automáticamente los primeros <strong>${cleanAvail} minutos</strong> de prueba disponibles en tu cuenta.`;
+                            }
+                            freeTrimAlert?.classList.remove('hidden');
+                        }
+                    }
                 } else {
                     errorAlert.classList.remove('hidden');
                     dropZone.classList.add('border-error-container');
@@ -1290,11 +1355,13 @@
             function resetUploadState() {
                 errorAlert.classList.add('hidden');
                 successAlert.classList.add('hidden');
+                freeTrimAlert?.classList.add('hidden');
                 processBtn.classList.add('opacity-50', 'cursor-not-allowed');
                 dropZone.classList.remove('border-error-container', 'border-emerald-500/50');
                 dropZone.querySelector('p').textContent = 'Arrastra y suelta tu video aquí';
                 fileInput.value = '';
                 videoArchivoReal = null;
+                selectedVideoDurationSec = 0;
             }
 
                         // Captura de miniatura de video en el cliente (frame 0.5s - 1.0s)
@@ -1643,7 +1710,15 @@
                         return;
                     }
                 }
-                // La API key de OpenAI ya no se pide ni se envía desde el navegador.
+                // Verificar cuota restante antes de iniciar una subida pesada en Plan Free
+                const userTotalMinutesCfg = Number(currentUserProfile?.minutes_total || (userRole === 'premium' ? 180.0 : DEFAULT_FREE_MINUTES));
+                const userUsedMinutesCfg = Number(currentUserProfile?.minutes_used || 0.0);
+                const remainingFreeMinutes = Math.max(0, userTotalMinutesCfg - userUsedMinutesCfg);
+                if (userRole === 'free' && remainingFreeMinutes <= 0.05) {
+                    alert(`Has alcanzado tu límite de ${userTotalMinutesCfg.toFixed(1)} minutos de video permitidos en la versión gratuita. Actualiza al Plan Pro para continuar audiodescribiendo más videos.`);
+                    return;
+                }
+                const maxDurationSecForUpload = (userRole === 'free') ? Math.max(60, Math.ceil(remainingFreeMinutes * 60)) : 0;
                 // El backend la resuelve por uid para los usuarios Pro.
                 if (userRole === 'premium' && !currentUserProfile?.has_api_key) {
                     alert('Tu plan Pro aún no tiene una API key asignada. Solicítala al administrador (editor.online.latam@gmail.com) antes de procesar videos.');
@@ -1739,6 +1814,11 @@
                                         formData.append('chunk_index', chunkIdx);
                                         formData.append('total_chunks', totalChunks);
                                         formData.append('filename', videoFile.name || 'video.mp4');
+                                        formData.append('role', userRole);
+                                        formData.append('uid', uid);
+                                        if (maxDurationSecForUpload > 0) {
+                                            formData.append('max_duration_sec', String(maxDurationSecForUpload));
+                                        }
                                         xhr.send(formData);
                                     });
                                     success = true;
@@ -1809,7 +1889,8 @@
                     // Si es <= 80MB, intenta Cloudinary y ante cualquier fallo o limitación, cae automáticamente al servidor
                     const uploadVideoResilient = async () => {
                         const fileSize = file.size;
-                        const isCloudinaryViable = fileSize <= 80 * 1024 * 1024;
+                        const needsServerTrim = (userRole === 'free' && maxDurationSecForUpload > 0 && selectedVideoDurationSec > (maxDurationSecForUpload + 2));
+                        const isCloudinaryViable = (fileSize <= 80 * 1024 * 1024) && !needsServerTrim;
 
                         if (!isCloudinaryViable) {
                             return await uploadToBackendChunks(file);
@@ -1876,7 +1957,7 @@
                         user_email: auth.currentUser.email,
                         role: userRole,
                         minutes_used: currentUserProfile?.minutes_used || 0.0,
-                        minutes_total: currentUserProfile?.minutes_total || (userRole === 'premium' ? 180.0 : 10.0),
+                        minutes_total: currentUserProfile?.minutes_total || (userRole === 'premium' ? 180.0 : DEFAULT_FREE_MINUTES),
                         tokens_used: currentUserProfile?.tokens_used || 0,
                         tokens_total: currentUserProfile?.tokens_total || FREE_TOKENS,
                         api_key: localKey,

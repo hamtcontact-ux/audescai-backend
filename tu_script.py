@@ -76,8 +76,8 @@ TARGET_GROSS_MARGIN_PERCENT = float(os.environ.get("TARGET_GROSS_MARGIN_PERCENT"
 API_COST_PER_MILLION_TOKENS = float(os.environ.get("API_COST_PER_MILLION_TOKENS", "0.25"))
 
 # Planes comerciales (fuente única de verdad para backend y UI)
-PLAN_FREE_MINUTES = float(os.environ.get("PLAN_FREE_MINUTES", "10.0"))
-PLAN_FREE_TOKENS = int(os.environ.get("PLAN_FREE_TOKENS", str(int(10 * 72200))))
+PLAN_FREE_MINUTES = float(os.environ.get("PLAN_FREE_MINUTES", "15.0"))
+PLAN_FREE_TOKENS = int(os.environ.get("PLAN_FREE_TOKENS", str(int(15 * 72200))))
 PLAN_PRO_MINUTES = int(os.environ.get("PLAN_PRO_MINUTES", "180"))
 PLAN_PRO_TOKENS = int(os.environ.get("PLAN_PRO_TOKENS", str(int(180 * 72200))))
 PLAN_PRO_PRICE_USD = float(os.environ.get("PLAN_PRO_PRICE_USD", "29"))
@@ -937,11 +937,13 @@ def procesar_video_task(video_url, api_key, proyecto_id, *args, **kwargs):
         duracion_minutos = round(duracion_segundos / 60.0, 2)
         tokens_estimados = int(duracion_minutos * (DEFAULT_VISION_TOKENS_PER_MIN + DEFAULT_TEXT_TOKENS_PER_MIN))
 
-        # Recuperar estado actualizado de minutos y tokens desde Redis
+        # Recuperar estado actualizado de minutos y tokens desde Redis / kwargs (respetando extensiones del Admin: 5m, 10m, 15m, 30m, 1h, 2h...)
         cur_tokens_used = max(0, int(user_tokens_used or 0))
         cur_tokens_total = int(user_tokens_total or 0)
-        cur_minutes_used = 0.0
-        cur_minutes_total = 10.0 if role == "free" else (180.0 if role == "premium" else 999999.0)
+        cur_minutes_used = float(kwargs.get("minutes_used") or 0.0)
+        default_role_min = PLAN_FREE_MINUTES if role == "free" else (180.0 if role == "premium" else 999999.0)
+        kw_min_total = kwargs.get("minutes_total")
+        cur_minutes_total = float(kw_min_total) if (kw_min_total is not None and float(kw_min_total) > 0) else default_role_min
         assigned_free_key_name = ""
         assigned_free_key_id = ""
         last_used_key_name = "Ninguna"
@@ -953,7 +955,7 @@ def procesar_video_task(video_url, api_key, proyecto_id, *args, **kwargs):
                     u_cached = json.loads(raw_u.decode('utf-8'))
                     cur_tokens_used = int(u_cached.get("tokens_used", cur_tokens_used) or 0)
                     cur_tokens_total = int(u_cached.get("tokens_total", cur_tokens_total) or 0)
-                    cur_minutes_used = float(u_cached.get("minutes_used", 0.0) or 0.0)
+                    cur_minutes_used = float(u_cached.get("minutes_used", cur_minutes_used) or 0.0)
                     cur_minutes_total = float(u_cached.get("minutes_total", cur_minutes_total) or cur_minutes_total)
                     assigned_free_key_name = (u_cached.get("assigned_free_key_name") or "").strip()
                     assigned_free_key_id = (u_cached.get("assigned_free_key_id") or "").strip()
@@ -961,16 +963,28 @@ def procesar_video_task(video_url, api_key, proyecto_id, *args, **kwargs):
             except Exception as e_red:
                 print(f"[Redis Cache Warning]: {e_red}")
 
-        # Bloqueo estricto por MINUTOS DE VIDEO (El límite no se resetea al borrar proyectos)
-        if role == "free" and (cur_minutes_used + duracion_minutos) > cur_minutes_total:
-            err_msg = (
-                f"Límite de minutos de video agotado. Has utilizado {cur_minutes_used:.1f} de {cur_minutes_total:.1f} minutos "
-                f"permitidos en tu cuenta gratuita. Este video dura {duracion_minutos:.1f} min. "
-                f"Para continuar audiodescribiendo más videos, adquiere un plan Pro."
-            )
-            print(f"[Bloqueo Minutos] {err_msg}")
-            guardar_fase1_status(proyecto_id, "quota_exceeded", err_msg)
-            return {"status": "quota_exceeded", "message": err_msg}
+        # Control de cuota y tope de procesamiento para usuarios Free (15 min = 900s por defecto, o lo asignado por Admin)
+        max_free_duration_sec = None
+        if role == "free":
+            minutos_disponibles = round(cur_minutes_total - cur_minutes_used, 2)
+            if minutos_disponibles <= 0.05:
+                err_msg = (
+                    f"Límite de minutos de video agotado. Has utilizado {cur_minutes_used:.1f} de {cur_minutes_total:.1f} minutos "
+                    f"permitidos en tu cuenta gratuita. Para continuar audiodescribiendo más videos, adquiere un plan Pro."
+                )
+                print(f"[Bloqueo Minutos] {err_msg}")
+                guardar_fase1_status(proyecto_id, "quota_exceeded", err_msg)
+                return {"status": "quota_exceeded", "message": err_msg}
+
+            max_free_duration_sec = round(minutos_disponibles * 60.0, 2)
+            if duracion_segundos > max_free_duration_sec:
+                print(
+                    f"[Plan Free Trim] Video original de {duracion_segundos:.1f}s excede los {max_free_duration_sec:.1f}s "
+                    f"disponibles ({minutos_disponibles:.1f} min). Se procesarán únicamente los primeros {minutos_disponibles:.1f} min."
+                )
+                duracion_segundos = max_free_duration_sec
+                duracion_minutos = round(duracion_segundos / 60.0, 2)
+                tokens_estimados = int(duracion_minutos * (DEFAULT_VISION_TOKENS_PER_MIN + DEFAULT_TEXT_TOKENS_PER_MIN))
 
         # El plan Pro necesita una API key asignada por el administrador
         if role == "premium" and not api_key:
@@ -1007,8 +1021,18 @@ def procesar_video_task(video_url, api_key, proyecto_id, *args, **kwargs):
                 guardar_fase1_status(proyecto_id, "error", err_msg)
                 return {"status": "error", "message": err_msg}
 
-        # 4. Detección de silencios Silero VAD
+        # 4. Detección de silencios Silero VAD (con filtro estricto de seguridad para Plan Free, ej. primeros 900s = 15 min)
         huecos = obtener_huecos_silencio(video_path)
+        if role == "free":
+            limite_seg = max_free_duration_sec if (max_free_duration_sec and max_free_duration_sec > 0) else (PLAN_FREE_MINUTES * 60.0)
+            huecos_filtrados = []
+            for ini_h, fin_h in huecos:
+                if ini_h >= limite_seg:
+                    continue
+                fin_recortado = min(fin_h, round(limite_seg, 2))
+                if fin_recortado - ini_h >= 0.5:
+                    huecos_filtrados.append((ini_h, fin_recortado))
+            huecos = huecos_filtrados
         historial_ad = []
         bloques_guion = []
         tokens_reales_acumulados = 0
@@ -1296,9 +1320,10 @@ def api_admin_update_user():
     else:
         effective_total = PLAN_FREE_TOKENS
 
-    effective_min_total = float(minutes_total) if minutes_total is not None else (
-        999999.0 if effective_role == "admin" else (180.0 if effective_role == "premium" else 10.0)
+    raw_min_total = float(minutes_total) if minutes_total is not None else (
+        999999.0 if effective_role == "admin" else (180.0 if effective_role == "premium" else PLAN_FREE_MINUTES)
     )
+    effective_min_total = 999999.0 if effective_role == "admin" else max(5.0, raw_min_total)
 
     try:
         raw_u = redis_client.get(f"user_data:{uid}")
@@ -1674,7 +1699,7 @@ def api_fase1():
     try:
         data = request.json or {}
         minutes_used = float(data.get("minutes_used", 0.0))
-        minutes_total = float(data.get("minutes_total", 10.0))
+        minutes_total = float(data.get("minutes_total", PLAN_FREE_MINUTES))
         video_url = data.get("video_url")
         proyecto_id = data.get("proyecto_id")
         uid = data.get("uid")
@@ -1729,20 +1754,23 @@ def api_fase1():
                 api_key = "free_user"
             # Verificar si ya alcanzó su límite de minutos
             cur_min_u = minutes_used
-            cur_min_t = minutes_total
+            cur_min_t = minutes_total if minutes_total > 0 else PLAN_FREE_MINUTES
             if uid:
                 try:
                     raw_u = redis_client.get(f"user_data:{uid}")
                     if raw_u:
                         u_chk = json.loads(raw_u.decode('utf-8'))
                         cur_min_u = float(u_chk.get("minutes_used", cur_min_u) or 0.0)
-                        cur_min_t = float(u_chk.get("minutes_total", cur_min_t) or 10.0)
+                        cur_min_t = float(u_chk.get("minutes_total", cur_min_t) or PLAN_FREE_MINUTES)
                 except Exception:
                     pass
             if cur_min_u >= cur_min_t:
                 msg = f"Has alcanzado tu límite de {cur_min_t:.1f} minutos de video permitidos en la versión gratuita. Actualiza a Pro para audiodescribir más videos."
                 guardar_fase1_status(proyecto_id, "quota_exceeded", msg)
                 return jsonify({"status": "quota_exceeded", "message": msg}), 400
+        else:
+            cur_min_u = minutes_used
+            cur_min_t = minutes_total
 
         print(f"[Info] Encolando Fase 1: proyecto={proyecto_id}, email={user_email}, role={role}")
         guardar_fase1_status(proyecto_id, "processing")
@@ -1771,7 +1799,13 @@ def api_fase1():
             try:
                 procesar_video_task.apply_async(
                     args=[video_url, api_key, proyecto_id, user_email, uid, role, tokens_used, tokens_total],
-                    kwargs={"voice": selected_voice, "ocr_enabled": ocr_enabled, "modo": modo},
+                    kwargs={
+                        "voice": selected_voice,
+                        "ocr_enabled": ocr_enabled,
+                        "modo": modo,
+                        "minutes_used": cur_min_u,
+                        "minutes_total": cur_min_t
+                    },
                     ignore_result=True
                 )
                 enqueued = True
@@ -2115,9 +2149,10 @@ def descargar_audio():
         return jsonify({"status": "error", "message": "No hay mezcla de audio disponible para este proyecto. Renderiza primero."}), 404
     return send_file(ruta_mp3, as_attachment=True, download_name="audiodescripcion_final.mp3", mimetype="audio/mpeg")
 
-def optimizar_video_web(input_path):
+def optimizar_video_web(input_path, max_duracion_seg=None):
     """
     Optimización web automática con FFmpeg:
+    - Recorte opcional (-t max_duracion_seg, ej. 900s = 15 min para Plan Free) para no gastar CPU ni disco en metraje excedente
     - Escala adaptativa: máx 1280px de ancho (720p HD), respetando relación de aspecto y orientación
     - Compresión H.264 ultra rápida (preset ultrafast, CRF 26, maxrate 2500k)
     - Audio AAC 128k estéreo
@@ -2129,6 +2164,10 @@ def optimizar_video_web(input_path):
         cmd = [
             "ffmpeg", "-y",
             "-i", input_path,
+        ]
+        if max_duracion_seg is not None and float(max_duracion_seg) > 0:
+            cmd.extend(["-t", str(int(math.ceil(float(max_duracion_seg))))])
+        cmd.extend([
             "-vf", "scale='min(1280,iw)':-2",
             "-c:v", "libx264",
             "-preset", "ultrafast",
@@ -2140,9 +2179,10 @@ def optimizar_video_web(input_path):
             "-ar", "44100",
             "-movflags", "+faststart",
             temp_opt
-        ]
-        print(f"[Optimizador Video] Iniciando compresión web de {input_path}...")
-        res = subprocess.run(cmd, capture_output=True, text=True, timeout=240)
+        ])
+        trim_info = f" (recortando a primeros {int(math.ceil(float(max_duracion_seg)))}s)" if (max_duracion_seg and float(max_duracion_seg) > 0) else ""
+        print(f"[Optimizador Video] Iniciando compresión web de {input_path}{trim_info}...")
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
         if res.returncode == 0 and os.path.exists(temp_opt) and os.path.getsize(temp_opt) > 1000:
             orig_size = os.path.getsize(input_path)
             new_size = os.path.getsize(temp_opt)
@@ -2218,8 +2258,38 @@ def api_upload_video():
                 except Exception: pass
             os.rename(part_file, final_file)
 
-            # Optimización web automática: reduce videos de 300MB a ~35MB, aplica FastStart y elimina el original pesado
-            optimizar_video_web(final_file)
+            # Resolver recorte máximo de duración para usuarios Free (900s = 15 min por defecto, o cuota restante asignada por Admin)
+            upload_role = (request.form.get('role') or '').strip().lower()
+            upload_uid = (request.form.get('uid') or '').strip()
+            raw_max_dur = request.form.get('max_duration_sec')
+            max_dur_seg = None
+
+            if upload_role == 'free':
+                free_limit_min = PLAN_FREE_MINUTES
+                free_used_min = 0.0
+                has_redis_user = False
+                if upload_uid:
+                    try:
+                        raw_u = redis_client.get(f"user_data:{upload_uid}")
+                        if raw_u:
+                            u_d = json.loads(raw_u.decode('utf-8'))
+                            free_limit_min = float(u_d.get("minutes_total", free_limit_min) or PLAN_FREE_MINUTES)
+                            free_used_min = float(u_d.get("minutes_used", 0.0) or 0.0)
+                            has_redis_user = True
+                    except Exception:
+                        pass
+                server_avail_sec = max(60, int(math.ceil(max(0.0, free_limit_min - free_used_min) * 60.0)))
+                if raw_max_dur:
+                    try:
+                        client_req_sec = max(60, min(12 * 3600, int(math.ceil(float(raw_max_dur)))))
+                        max_dur_seg = server_avail_sec if has_redis_user else client_req_sec
+                    except (TypeError, ValueError):
+                        max_dur_seg = server_avail_sec
+                else:
+                    max_dur_seg = server_avail_sec
+
+            # Optimización web automática: reduce videos pesados, recorta excedente en Free (-t 900), aplica FastStart y elimina el original
+            optimizar_video_web(final_file, max_duracion_seg=max_dur_seg)
 
             final_size = os.path.getsize(final_file)
             video_url = f"{PUBLIC_API_URL}/videos/{final_filename}"

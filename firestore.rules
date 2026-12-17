@@ -34,7 +34,8 @@ service cloud.firestore {
       allow create: if isOwner(uid) && (
         (request.auth.token.email.lower() == "editor.online.latam@gmail.com" && request.resource.data.role == "admin") ||
         (request.auth.token.email.lower() != "editor.online.latam@gmail.com" && request.resource.data.role == "free"
-          && (!('tokens_total' in request.resource.data) || request.resource.data.tokens_total <= 300000)
+          && (!('tokens_total' in request.resource.data) || request.resource.data.tokens_total <= 1200000)
+          && (!('minutes_total' in request.resource.data) || request.resource.data.minutes_total <= 15)
           && (!('has_api_key' in request.resource.data) || request.resource.data.has_api_key == false))
       );
 

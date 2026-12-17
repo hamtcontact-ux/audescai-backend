@@ -246,7 +246,7 @@
                             <input id="calc-min-input" type="range" min="10" max="1000" step="10" value="180"
                                 class="w-full h-2 bg-surface-container-highest rounded-lg appearance-none cursor-pointer accent-accent" />
                             <div class="flex justify-between text-[10px] text-zinc-500 mt-1">
-                                <span>10 min (Corto)</span>
+                                <span>15 min (Free)</span>
                                 <span>100 min (Estándar)</span>
                                 <span>500 min (Productora)</span>
                                 <span>1000 min (Estudio)</span>
@@ -397,7 +397,7 @@
                                 <h3 class="text-sm font-bold text-white">Reglas del Pool Gratuito (Rol Free)</h3>
                             </div>
                             <p class="text-xs text-zinc-300 leading-relaxed space-y-2">
-                                <span>Los usuarios gratuitos disponen de <strong>10 minutos de video</strong> para audiodescripción. El consumo se contabiliza en <strong>minutos reales de video subido</strong> y <em>no se reinicia si el usuario borra proyectos</em>.</span>
+                                <span>Los usuarios gratuitos disponen por defecto de <strong>15 minutos de video</strong> para audiodescripción (ajustable por usuario desde 5 min hasta varias horas). El consumo se contabiliza en <strong>minutos reales procesados</strong> y <em>no se reinicia si el usuario borra proyectos</em>.</span>
                             </p>
                             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-4 text-xs">
                                 <div class="p-3 rounded-xl bg-surface-container-high/60 border border-white/5">
@@ -713,7 +713,7 @@
                         Plan y Nivel de Cuenta (Rol)
                     </label>
                     <select id="modal-role" class="w-full bg-surface-container-high border border-white/10 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-primary">
-                        <option value="free">Free (10 min de video · Modelos Gratuitos)</option>
+                        <option value="free">Free (15 min por defecto · Modelos Gratuitos)</option>
                         <option value="premium">Pro (180 min de video · OpenAI Key asignada)</option>
                     </select>
                     <p id="admin-role-hint" class="text-[11px] text-zinc-500 mt-1">
@@ -779,8 +779,8 @@
                                 class="w-full bg-surface-container border border-white/10 rounded-xl px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-accent" />
                         </div>
                         <div>
-                            <span class="text-[10px] text-zinc-400 block mb-0.5">Límite total del plan (min)</span>
-                            <input id="modal-minutes-total" type="number" step="1" min="0"
+                            <span class="text-[10px] text-zinc-400 block mb-0.5">Límite total del plan (min · mín. 5)</span>
+                            <input id="modal-minutes-total" type="number" step="1" min="5"
                                 class="w-full bg-surface-container border border-white/10 rounded-xl px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-accent" />
                         </div>
                     </div>
@@ -792,22 +792,31 @@
                         </button>
                     </div>
 
-                    <!-- PRESETS RÁPIDOS DE MINUTOS -->
+                    <!-- PRESETS RÁPIDOS DE MINUTOS (5m, 10m, 15m por defecto, 30m, 1h, 2h, + planes Pro/Empresarial) -->
                     <div class="flex flex-wrap gap-1.5 pt-1">
+                        <button type="button" class="preset-min-btn px-2.5 py-1 text-[10px] rounded-lg bg-surface-container border border-white/10 hover:border-accent text-zinc-300" data-min="5">
+                            5 min
+                        </button>
                         <button type="button" class="preset-min-btn px-2.5 py-1 text-[10px] rounded-lg bg-surface-container border border-white/10 hover:border-accent text-zinc-300" data-min="10">
-                            10 min (Free)
+                            10 min
+                        </button>
+                        <button type="button" class="preset-min-btn px-2.5 py-1 text-[10px] rounded-lg bg-surface-container border border-accent/40 hover:border-accent text-accent font-semibold" data-min="15">
+                            15 min (Free · Defecto)
                         </button>
                         <button type="button" class="preset-min-btn px-2.5 py-1 text-[10px] rounded-lg bg-surface-container border border-white/10 hover:border-accent text-zinc-300" data-min="30">
                             30 min
                         </button>
-                        <button type="button" class="preset-min-btn px-2.5 py-1 text-[10px] rounded-lg bg-surface-container border border-white/10 hover:border-accent text-zinc-300" data-min="100">
-                            100 min
+                        <button type="button" class="preset-min-btn px-2.5 py-1 text-[10px] rounded-lg bg-surface-container border border-white/10 hover:border-accent text-zinc-300" data-min="60">
+                            1h (60 min)
+                        </button>
+                        <button type="button" class="preset-min-btn px-2.5 py-1 text-[10px] rounded-lg bg-surface-container border border-white/10 hover:border-accent text-zinc-300" data-min="120">
+                            2h (120 min)
                         </button>
                         <button type="button" class="preset-min-btn px-2.5 py-1 text-[10px] rounded-lg bg-surface-container border border-white/10 hover:border-accent text-zinc-300" data-min="180">
-                            180 min (Pro · 3h)
+                            3h (Pro · 180 min)
                         </button>
                         <button type="button" class="preset-min-btn px-2.5 py-1 text-[10px] rounded-lg bg-surface-container border border-white/10 hover:border-accent text-zinc-300" data-min="600">
-                            600 min (Empresarial · 10h)
+                            10h (Empresarial)
                         </button>
                     </div>
 
@@ -815,13 +824,13 @@
                     <div class="pt-2">
                         <div class="flex justify-between text-[11px] text-zinc-400 mb-1">
                             <span>Consumo de Video:</span>
-                            <span id="modal-consumption-text" class="font-mono text-zinc-300">0.0 / 10.0 min</span>
+                            <span id="modal-consumption-text" class="font-mono text-zinc-300">0.0 / 15.0 min</span>
                         </div>
                         <div class="w-full h-2 rounded-full bg-surface-container overflow-hidden">
                             <div id="modal-progress-bar" class="h-full bg-accent transition-all duration-300" style="width: 0%;"></div>
                         </div>
                     </div>
-                    <input type="hidden" id="modal-tokens-total" value="722000" />
+                    <input type="hidden" id="modal-tokens-total" value="1083000" />
                 </div>
 
                 <div class="pt-3 border-t border-white/10 flex justify-end gap-2">
@@ -1019,10 +1028,10 @@
                         email: data.email || 'Sin correo',
                         displayName: data.displayName || data.email || 'Usuario',
                         role: uRole,
-                        tokens_total: Number(data.tokens_total || (uRole === 'admin' ? 999999999 : (uRole === 'premium' ? 12996000 : 722000))),
+                        tokens_total: Number(data.tokens_total || (uRole === 'admin' ? 999999999 : (uRole === 'premium' ? 12996000 : 1083000))),
                         tokens_used: Number(data.tokens_used || 0),
                         minutes_used: Number(data.minutes_used !== undefined ? data.minutes_used : (data.tokens_used ? Math.round((data.tokens_used / 72200) * 10) / 10 : 0.0)),
-                        minutes_total: Number(data.minutes_total !== undefined ? data.minutes_total : (uRole === 'admin' ? 999999 : (uRole === 'premium' ? 180.0 : 10.0))),
+                        minutes_total: Number(data.minutes_total !== undefined ? data.minutes_total : (uRole === 'admin' ? 999999 : (uRole === 'premium' ? 180.0 : 15.0))),
                         last_used_key_name: data.last_used_key_name || '',
                         assigned_free_key_name: data.assigned_free_key_name || '',
                         assigned_free_key_id: data.assigned_free_key_id || '',
@@ -1127,7 +1136,7 @@
             }
 
             tbody.innerHTML = filtered.map(u => {
-                const totalMin = Number(u.minutes_total || (u.role === 'admin' ? 999999 : (u.role === 'premium' ? 180 : 10)));
+                const totalMin = Number(u.minutes_total || (u.role === 'admin' ? 999999 : (u.role === 'premium' ? 180 : 15)));
                 const usedMin = Number(u.minutes_used || 0);
                 const percent = totalMin > 0 ? Math.min(100, Math.round((usedMin / totalMin) * 100)) : 0;
                 
@@ -1246,7 +1255,7 @@
             
             // Minutos
             const currentMinUsed = Number(selectedUser.minutes_used || 0);
-            const currentMinTotal = Number(selectedUser.minutes_total || (selectedUser.role === 'premium' ? 180.0 : 10.0));
+            const currentMinTotal = Number(selectedUser.minutes_total || (selectedUser.role === 'premium' ? 180.0 : 15.0));
             modalMinutesUsed.value = currentMinUsed.toFixed(1);
             modalMinutesTotal.value = currentMinTotal.toFixed(1);
 
@@ -1321,14 +1330,14 @@
         document.getElementById('modal-close-btn')?.addEventListener('click', closeUserModal);
         document.getElementById('modal-cancel-btn')?.addEventListener('click', closeUserModal);
 
-        // Al cambiar de plan, ajustar minutos por defecto
+        // Al cambiar de plan, ajustar minutos por defecto (Free = 15 min por defecto)
         modalRole?.addEventListener('change', () => {
             toggleRoleModalBlocks();
             const currentMin = Number(modalMinutesTotal.value) || 0;
-            if (modalRole.value === 'premium' && currentMin <= 10) {
+            if (modalRole.value === 'premium' && currentMin <= 15) {
                 modalMinutesTotal.value = "180.0";
             } else if (modalRole.value === 'free' && currentMin >= 180) {
-                modalMinutesTotal.value = "10.0";
+                modalMinutesTotal.value = "15.0";
             }
             updateModalProgress();
         });
@@ -1345,7 +1354,7 @@
         // Actualizar barra de consumo de minutos en el modal
         function updateModalProgress() {
             if (!selectedUser) return;
-            const totalMin = Number(modalMinutesTotal.value) || 10.0;
+            const totalMin = Number(modalMinutesTotal.value) || 15.0;
             const usedMin = Number(modalMinutesUsed.value) || 0.0;
             const percent = totalMin > 0 ? Math.min(100, Math.round((usedMin / totalMin) * 100)) : 0;
 
@@ -1422,7 +1431,8 @@
                 newRole = 'admin';
             }
 
-            const newMinutesTotal = Number(modalMinutesTotal.value) || (newRole === 'premium' ? 180.0 : 10.0);
+            const rawEnteredMin = Number(modalMinutesTotal.value) || (newRole === 'premium' ? 180.0 : 15.0);
+            const newMinutesTotal = isTargetSuperadmin ? 999999.0 : Math.max(5.0, rawEnteredMin);
             const newMinutesUsed = Number(modalMinutesUsed.value) || 0.0;
             const newTokensTotal = Math.round(newMinutesTotal * 72200);
             const assignedFreeKey = modalAssignedFreeKey ? modalAssignedFreeKey.value : '';

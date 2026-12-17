@@ -260,7 +260,7 @@
                                     IA</span>
                             </div>
                             <div class="flex flex-col gap-1">
-                                <span class="font-display text-2xl font-bold gold-text">+10 min</span>
+                                <span class="font-display text-2xl font-bold gold-text">+15 min</span>
                                 <span class="text-xs tracking-widest uppercase text-muted-foreground font-medium">Por
                                     película</span>
                             </div>
@@ -620,11 +620,11 @@
                                     <span class="font-display font-black text-5xl leading-none text-foreground">$0</span>
                                     <span class="text-sm text-muted-foreground mb-1 font-medium">/mes</span>
                                 </div>
-                                <p class="text-sm text-muted-foreground font-light leading-relaxed">Para quienes quieren probar el flujo completo de audiodescripción antes de elegir un plan. 300,000 tokens ≈ 10 min de video.</p>
+                                <p class="text-sm text-muted-foreground font-light leading-relaxed">Para quienes quieren probar el flujo completo de audiodescripción antes de elegir un plan. Incluye 15 min de video gratis.</p>
                             </div>
                             <ul class="flex flex-col gap-3 mb-8 flex-1">
-                                <li class="flex items-start gap-3"><span class="material-symbols-outlined text-emerald-400 text-[18px]">check</span><span class="text-sm text-foreground/80 font-light"><strong class="text-foreground">300,000 tokens</strong> al mes</span></li>
-                                <li class="flex items-start gap-3"><span class="material-symbols-outlined text-emerald-400 text-[18px]">check</span><span class="text-sm text-foreground/80 font-light">≈ <strong class="text-foreground">10 min</strong> de video (30,200 tokens/min)</span></li>
+                                <li class="flex items-start gap-3"><span class="material-symbols-outlined text-emerald-400 text-[18px]">check</span><span class="text-sm text-foreground/80 font-light"><strong class="text-foreground">450,000 tokens</strong> incluidos</span></li>
+                                <li class="flex items-start gap-3"><span class="material-symbols-outlined text-emerald-400 text-[18px]">check</span><span class="text-sm text-foreground/80 font-light">≈ <strong class="text-foreground">15 min</strong> de video de prueba</span></li>
                                 <li class="flex items-start gap-3"><span class="material-symbols-outlined text-emerald-400 text-[18px]">check</span><span class="text-sm text-foreground/80 font-light">Editor integrado + exportación SRT/WebVTT</span></li>
                                 <li class="flex items-start gap-3"><span class="material-symbols-outlined text-emerald-400 text-[18px]">check</span><span class="text-sm text-foreground/80 font-light">Sin tarjeta de crédito</span></li>
                             </ul>
@@ -1104,7 +1104,9 @@
                             email: user.email,
                             displayName: user.displayName || user.email.split('@')[0],
                             role: isSuperAdmin ? "admin" : "free",
-                            tokens_total: isSuperAdmin ? 999999999 : 300000,
+                            minutes_total: isSuperAdmin ? 999999 : 15.0,
+                            minutes_used: 0.0,
+                            tokens_total: isSuperAdmin ? 999999999 : 450000,
                             tokens_used: 0,
                             has_api_key: false,
                             createdAt: firebase.firestore.FieldValue.serverTimestamp(),
