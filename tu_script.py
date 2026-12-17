@@ -881,7 +881,7 @@ def generar_tts_robusto(texto, voz, path_salida, rate="+0%"):
 def generar_audio_pro(texto, i, voz_id, proyecto_id=None, rate="+0%"):
     proj_prefix = f"{proyecto_id}_" if proyecto_id else ""
     path_audio = os.path.join(TEMP_DIR, f"ad_{proj_prefix}{i}_{uuid.uuid4().hex}.mp3")
-    voice = voz_id if voz_id else "es-ES-AlvaroNeural" 
+    voice = voz_id if voz_id else "es-MX-JorgeNeural" 
     
     ruta_cache = obtener_ruta_cache_tts(texto, voice, rate)
     if os.path.exists(ruta_cache) and os.path.getsize(ruta_cache) > 0:
@@ -914,7 +914,7 @@ def procesar_video_task(video_url, api_key, proyecto_id, *args, **kwargs):
     role = kwargs.get("role") or (args[2] if len(args) > 2 else "free")
     user_tokens_used = kwargs.get("user_tokens_used") or (args[3] if len(args) > 3 else 0)
     user_tokens_total = kwargs.get("user_tokens_total") or (args[4] if len(args) > 4 else PLAN_FREE_TOKENS)
-    selected_voice = kwargs.get("voice") or "es-ES-AlvaroNeural"
+    selected_voice = kwargs.get("voice") or "es-MX-JorgeNeural"
     modo = kwargs.get("modo") or "audiodescripcion"
     ocr_enabled = kwargs.get("ocr_enabled") if "ocr_enabled" in kwargs else (modo == "texto_a_voz")
     print(f"[Celery] Iniciando Fase 1: proyecto={proyecto_id}, user={user_email}, role={role}")
@@ -1097,7 +1097,7 @@ def procesar_video_task(video_url, api_key, proyecto_id, *args, **kwargs):
                 historial_ad.pop(0)
 
             # Pre-generar TTS con verificación y ajuste de duración para que nunca desborde el intervalo
-            voz_default = selected_voice or "es-ES-AlvaroNeural"
+            voz_default = selected_voice or "es-MX-JorgeNeural"
             if texto:
                 espacio_disponible = max(1.0, fin - inicio)
                 estimado_seg = len(texto.strip()) / 14.5
@@ -1763,7 +1763,7 @@ def api_fase1():
         # Encolar tarea en Celery (Valkey/Redis) sin cerrar celery_app ni tocar el result backend
         enqueued = False
         last_celery_err = None
-        selected_voice = data.get("voice", "es-ES-AlvaroNeural")
+        selected_voice = data.get("voice", "es-MX-JorgeNeural")
         modo = data.get("modo", "audiodescripcion")
         ocr_enabled = bool(data.get("ocr_enabled", modo == "texto_a_voz"))
 
@@ -1870,7 +1870,7 @@ def api_fase1_start():
 @app.route('/api/tts', methods=['GET'])
 def api_tts():
     texto = request.args.get("text", "").strip()
-    voz = request.args.get("voice", "es-ES-AlvaroNeural").strip()
+    voz = request.args.get("voice", "es-MX-JorgeNeural").strip()
     rate = request.args.get("rate", "+0%").strip()
     if not rate or rate in ["0%", "0", " 0%"]:
         rate = "+0%"
@@ -1902,6 +1902,10 @@ def api_renderizar_audio_fase2():
     video_url = data.get("video_url")
     proyecto_id = data.get("proyecto_id")
     bloques_editados = data.get("bloques", [])
+    try:
+        ad_volume = max(0.0, min(2.0, float(data.get("ad_volume", 1.0))))
+    except (TypeError, ValueError):
+        ad_volume = 1.0
 
     if not video_url or not proyecto_id:
         return jsonify({"status": "error", "message": "Faltan parámetros obligatorios: video_url, proyecto_id"}), 400
@@ -1921,7 +1925,7 @@ def api_renderizar_audio_fase2():
         for i, bloque in enumerate(bloques_editados):
             texto = bloque.get("text", "").strip()
             inicio_clip = float(bloque.get("start", 0))
-            voz_id = bloque.get("voice", "es-ES-AlvaroNeural")
+            voz_id = bloque.get("voice", "es-MX-JorgeNeural")
             rate = bloque.get("rate", "+0%").strip()
 
             if not texto:
@@ -1933,6 +1937,8 @@ def api_renderizar_audio_fase2():
 
             rutas_archivos_ad.append(path_audio)
             ad_clip = AudioFileClip(path_audio)
+            if ad_volume != 1.0:
+                ad_clip = ad_clip.volumex(ad_volume)
             ad_clip = ad_clip.set_start(inicio_clip)
             pistas_ad.append(ad_clip)
 
@@ -1993,6 +1999,10 @@ def api_fase2():
     video_url = data.get("video_url")
     proyecto_id = data.get("proyecto_id")
     bloques_editados = data.get("bloques")
+    try:
+        ad_volume = max(0.0, min(2.0, float(data.get("ad_volume", 1.0))))
+    except (TypeError, ValueError):
+        ad_volume = 1.0
 
     if not video_url or not proyecto_id or not bloques_editados:
         return jsonify({"status": "error", "message": "Faltan parámetros obligatorios: video_url, proyecto_id, bloques"}), 400
@@ -2012,7 +2022,7 @@ def api_fase2():
         for i, bloque in enumerate(bloques_editados):
             texto = bloque.get("text", "").strip()
             inicio_clip = float(bloque.get("start", 0))
-            voz_id = bloque.get("voice", "es-ES-AlvaroNeural")
+            voz_id = bloque.get("voice", "es-MX-JorgeNeural")
             rate = bloque.get("rate", "+0%").strip()
 
             if not texto:
@@ -2032,8 +2042,8 @@ def api_fase2():
         else:
             audio_tracks = []
             if audio_original is not None:
-                audio_tracks.append(audio_original.volumex(0.6))
-            audio_tracks.extend([a.volumex(1.5) for a in pistas_ad])
+                audio_tracks.append(audio_original)
+            audio_tracks.extend([a.volumex(ad_volume) for a in pistas_ad])
             
             if audio_tracks:
                 audio_final = CompositeAudioClip(audio_tracks)

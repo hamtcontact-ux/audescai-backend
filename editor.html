@@ -212,8 +212,8 @@
             position: absolute;
             box-sizing: border-box;
             user-select: none;
-            padding-left: 18px !important;
-            padding-right: 18px !important;
+            padding-left: 10px !important;
+            padding-right: 10px !important;
             transition: filter 0.15s ease, box-shadow 0.15s ease;
         }
 
@@ -223,12 +223,12 @@
             box-shadow: 0 0 14px rgba(255, 255, 255, 0.22), inset 0 0 0 1px rgba(255, 255, 255, 0.35) !important;
         }
 
-        /* Tiradores de redimensionado: doble de grosor (18px), sin línea blanca, difuminados hacia el centro */
+        /* Tiradores de redimensionado más estrechos (10px) y difuminados con un tono más oscuro del propio color del bloque */
         .resize-handle-left,
         .resize-handle-right {
             position: absolute;
             top: 0;
-            width: 18px;
+            width: 10px;
             height: 100%;
             cursor: ew-resize;
             z-index: 20;
@@ -241,16 +241,14 @@
             left: 0;
             border-top-left-radius: 4px;
             border-bottom-left-radius: 4px;
-            /* Difuminado hacia la derecha (centro del bloque) */
-            background: linear-gradient(to right, rgba(0, 0, 0, 0.88) 0%, rgba(0, 0, 0, 0.45) 55%, transparent 100%);
+            background: linear-gradient(to right, var(--handle-fade-strong, rgba(7, 54, 74, 0.95)) 0%, var(--handle-fade-mid, rgba(7, 54, 74, 0.42)) 55%, transparent 100%);
         }
 
         .resize-handle-right {
             right: 0;
             border-top-right-radius: 4px;
             border-bottom-right-radius: 4px;
-            /* Difuminado hacia la izquierda (centro del bloque) */
-            background: linear-gradient(to left, rgba(0, 0, 0, 0.88) 0%, rgba(0, 0, 0, 0.45) 55%, transparent 100%);
+            background: linear-gradient(to left, var(--handle-fade-strong, rgba(7, 54, 74, 0.95)) 0%, var(--handle-fade-mid, rgba(7, 54, 74, 0.42)) 55%, transparent 100%);
         }
 
         .resize-handle-left:hover,
@@ -258,6 +256,23 @@
         .resize-handle-left.is-resizing,
         .resize-handle-right.is-resizing {
             opacity: 1;
+        }
+
+        /* Cabezal vertical (Playhead) con zona de agarre ampliada invisible para arrastrar con facilidad */
+        #timeline-playhead {
+            cursor: ew-resize;
+            touch-action: none;
+            user-select: none;
+        }
+
+        #timeline-playhead::before {
+            content: '';
+            position: absolute;
+            top: 0;
+            bottom: 0;
+            left: -9px;
+            right: -9px;
+            cursor: ew-resize;
         }
 
         /* Componente Modular de Control de Volumen Estilo PelisMaster / Plyr */
@@ -513,8 +528,8 @@
                     <div id="fullscreen-controls-bar"
                         class="hidden absolute bottom-12 sm:bottom-16 md:bottom-20 left-1/2 -translate-x-1/2 z-50 px-4 sm:px-6 py-2.5 sm:py-3 flex items-center justify-center gap-2.5 sm:gap-4 pointer-events-auto transition-opacity duration-300 bg-black/85 backdrop-blur-xl rounded-full border border-white/15 shadow-[0_12px_40px_rgba(0,0,0,0.85)] max-w-[95vw] w-auto">
                         
-                        <!-- 1. VOLUMEN: CON SONIDO / SIN SONIDO (Botón toggle) -->
-                        <button id="fs-volume-btn" class="w-9 h-9 sm:w-10 sm:h-10 rounded-full flex items-center justify-center text-white/90 hover:text-white hover:bg-white/10 transition-colors active:scale-95 shrink-0" title="Con sonido / Sin sonido (Silenciar / Activar)">
+                        <!-- 1. VOLUMEN VOZ IA: CON SONIDO / SIN SONIDO (Botón toggle) -->
+                        <button id="fs-volume-btn" class="w-9 h-9 sm:w-10 sm:h-10 rounded-full flex items-center justify-center text-white/90 hover:text-white hover:bg-white/10 transition-colors active:scale-95 shrink-0" title="Silenciar / Activar voz IA">
                             <span class="material-symbols-outlined text-[22px] sm:text-[24px]" id="fs-volume-icon">volume_up</span>
                         </button>
 
@@ -583,11 +598,11 @@
                                 id="video-next-btn"><span
                                     class="material-symbols-outlined text-[20px]">skip_next</span></button>
 
-                            <!-- Control de volumen modular estilo PelisMaster / Plyr -->
+                            <!-- Control de volumen exclusivo de la voz IA (estilo PelisMaster / Plyr) -->
                             <div class="volume-container flex items-center gap-2 pl-2 border-l border-white/10 shrink-0">
                                 <button
                                     class="volume-btn w-8 h-8 rounded-full flex items-center justify-center text-white/90 hover:text-white hover:bg-white/10 transition-colors shrink-0"
-                                    id="video-volume-btn" aria-label="Silenciar / Activar sonido" title="Silenciar / Activar sonido">
+                                    id="video-volume-btn" aria-label="Silenciar / Activar voz IA" title="Silenciar / Activar voz IA">
                                     <span class="material-symbols-outlined text-[20px]"
                                         id="video-volume-icon">volume_up</span>
                                 </button>
@@ -601,11 +616,11 @@
                                     value="1" 
                                     style="--value: 100%; background: linear-gradient(to right, #e50914 0%, #e50914 100%, #444444 100%, #444444 100%);"
                                     role="slider"
-                                    aria-label="Volumen"
+                                    aria-label="Volumen de voz IA"
                                     aria-valuemin="0"
                                     aria-valuemax="100"
                                     aria-valuenow="100"
-                                    title="Control de volumen"
+                                    title="Volumen de la voz generada con IA"
                                 >
                             </div>
                         </div>
@@ -682,11 +697,11 @@
 
                         </div>
                         <!-- Timeline Tracks Canvas (Scrollable) -->
-                        <div class="flex-1 overflow-x-auto overflow-y-hidden relative bg-surface-container-low"
+                        <div class="flex-1 min-w-0 overflow-x-auto overflow-y-hidden relative bg-surface-container-low select-none"
                             id="timeline-canvas"
                             style="background-image: linear-gradient(90deg, rgba(255,255,255,0.03) 1px, transparent 1px); background-size: 100px 100%;">
                             <!-- Ruler -->
-                            <div class="h-8 border-b border-white/5 relative bg-surface/50 backdrop-blur-sm sticky top-0 z-10 text-on-surface-variant font-mono font-label-sm text-label-sm cursor-pointer"
+                            <div class="h-8 border-b border-white/5 relative bg-surface/50 backdrop-blur-sm sticky top-0 z-10 text-on-surface-variant font-mono font-label-sm text-label-sm cursor-pointer select-none"
                                 id="timeline-ruler">
                                 <div class="absolute left-0 top-1 pl-1">0s</div>
                                 <div class="absolute left-[100px] top-1 pl-1 border-l border-white/20 h-4">10s</div>
@@ -699,15 +714,15 @@
                                 <div class="absolute left-[800px] top-1 pl-1 border-l border-white/20 h-4">80s</div>
                                 <div class="absolute left-[900px] top-1 pl-1 border-l border-white/20 h-4">90s</div>
                                 <!-- Playhead (Cyan Neon Line) -->
-                                <div class="absolute top-0 bottom-[-14rem] w-[2px] bg-primary glow-primary z-30"
-                                    id="timeline-playhead" style="left: 120px;">
+                                <div class="absolute top-0 bottom-[-14rem] w-[2px] -ml-[1px] bg-primary glow-primary z-40 cursor-ew-resize"
+                                    id="timeline-playhead" style="left: 0px; touch-action: none;">
                                     <div
-                                        class="w-0 h-0 border-l-[6px] border-l-transparent border-r-[6px] border-r-transparent border-t-[8px] border-t-primary absolute -left-[5px] top-0">
+                                        class="w-0 h-0 border-l-[7px] border-l-transparent border-r-[7px] border-r-transparent border-t-[10px] border-t-primary absolute -left-[6px] top-0 cursor-ew-resize">
                                     </div>
                                 </div>
                             </div>
-                            <!-- Track 1: Video (Solid dark gray bar) -->
-                            <div class="h-24 relative p-2 bg-surface-variant/10" id="timeline-audio-track">
+                            <!-- Track 1: Audios -->
+                            <div class="h-24 relative p-2 bg-surface-variant/10 cursor-pointer" id="timeline-audio-track">
                             </div>
                         </div>
                         <!-- Track 2: Audios (Blocks, rendered dynamically) -->
@@ -761,17 +776,17 @@
                             class="absolute left-3 top-1/2 -translate-y-1/2 text-on-surface-variant material-symbols-outlined text-[16px]">record_voice_over</span>
                         <div class="relative w-full" id="custom-voice-dropdown">
                             <select class="hidden" id="voiceSelect">
-                                <option value="es-ES-AlvaroNeural" selected>Álvaro</option>
-                                <option value="es-ES-ElviraNeural">Elvira</option>
-                                <option value="es-MX-JorgeNeural">Jorge</option>
+                                <option value="es-MX-JorgeNeural" selected>Jorge</option>
                                 <option value="es-MX-DaliaNeural">Dalia</option>
+                                <option value="es-ES-AlvaroNeural">Álvaro</option>
+                                <option value="es-ES-ElviraNeural">Elvira</option>
                                 <option value="es-US-AlonsoNeural">Alonso</option>
                                 <option value="es-US-PalomaNeural">Paloma</option>
                             </select>
                             <button
                                 class="w-full bg-[#1a1b1e] border border-white/10 rounded-lg px-4 py-3 flex items-center justify-between hover:bg-white/5 transition-colors focus:outline-none focus:border-primary"
                                 id="voice-dropdown-btn">
-                                <span class="font-label-md text-on-surface truncate text-center flex-1 font-semibold" id="voice-dropdown-label">Álvaro</span>
+                                <span class="font-label-md text-on-surface truncate text-center flex-1 font-semibold" id="voice-dropdown-label">Jorge</span>
                                 <span
                                     class="material-symbols-outlined text-on-surface-variant text-[18px] ml-1 shrink-0">expand_more</span>
                             </button>
@@ -1233,42 +1248,54 @@
                     border: 'border-cyan-500/30',
                     activeBg: 'bg-cyan-900/60',
                     activeBorder: 'border-cyan-400 glow-primary',
-                    text: 'text-cyan-400'
+                    text: 'text-cyan-400',
+                    fadeStrong: 'rgba(7, 54, 74, 0.95)',
+                    fadeMid: 'rgba(7, 54, 74, 0.42)'
                 },
                 {
                     bg: 'bg-purple-950/40',
                     border: 'border-purple-500/30',
                     activeBg: 'bg-purple-900/60',
                     activeBorder: 'border-purple-400 glow-secondary',
-                    text: 'text-purple-400'
+                    text: 'text-purple-400',
+                    fadeStrong: 'rgba(53, 14, 92, 0.95)',
+                    fadeMid: 'rgba(53, 14, 92, 0.42)'
                 },
                 {
                     bg: 'bg-emerald-950/40',
                     border: 'border-emerald-500/30',
                     activeBg: 'bg-emerald-900/60',
                     activeBorder: 'border-emerald-400',
-                    text: 'text-emerald-400'
+                    text: 'text-emerald-400',
+                    fadeStrong: 'rgba(4, 54, 40, 0.95)',
+                    fadeMid: 'rgba(4, 54, 40, 0.42)'
                 },
                 {
                     bg: 'bg-amber-950/40',
                     border: 'border-amber-500/30',
                     activeBg: 'bg-amber-900/60',
                     activeBorder: 'border-amber-400',
-                    text: 'text-amber-400'
+                    text: 'text-amber-400',
+                    fadeStrong: 'rgba(82, 34, 7, 0.95)',
+                    fadeMid: 'rgba(82, 34, 7, 0.42)'
                 },
                 {
                     bg: 'bg-rose-950/40',
                     border: 'border-rose-500/30',
                     activeBg: 'bg-rose-900/60',
                     activeBorder: 'border-rose-400',
-                    text: 'text-rose-400'
+                    text: 'text-rose-400',
+                    fadeStrong: 'rgba(88, 10, 36, 0.95)',
+                    fadeMid: 'rgba(88, 10, 36, 0.42)'
                 },
                 {
                     bg: 'bg-blue-950/40',
                     border: 'border-blue-500/30',
                     activeBg: 'bg-blue-900/60',
                     activeBorder: 'border-blue-400',
-                    text: 'text-blue-400'
+                    text: 'text-blue-400',
+                    fadeStrong: 'rgba(15, 34, 94, 0.95)',
+                    fadeMid: 'rgba(15, 34, 94, 0.42)'
                 }
             ];
 
@@ -1625,6 +1652,10 @@
             // ═══════════════════════════════════════════════════════════
             //  MOTOR DE VIDEO – RELOJ MAESTRO
             // ═══════════════════════════════════════════════════════════
+            let isDraggingPlayhead = false;
+            let lastScrubTime = 0;
+            let pendingVideoSeekTime = null;
+
             function updatePlayheadUI(t) {
                 const dur = mainVideo.duration || 0;
                 videoTimecode.textContent = `${fmtTimecode(t)} / ${fmtTimecode(dur)}`;
@@ -1633,22 +1664,23 @@
                     videoScrubber.value = val;
                 }
                 document.documentElement.style.setProperty('--seek-before-width', val + '%');
-                const ph = document.getElementById('timeline-playhead'); if (ph) ph.style.left = `${t * PX_PER_SEC}px`;
-                autoScrollTimeline(t);
-                tickAudioEngine(t);
+                const ph = document.getElementById('timeline-playhead');
+                if (ph) ph.style.left = `${t * PX_PER_SEC}px`;
+                if (!isDraggingPlayhead && !isScrubbing) {
+                    autoScrollTimeline(t);
+                    tickAudioEngine(t);
+                }
             }
 
             function autoScrollTimeline(t) {
+                if (isDraggingPlayhead || isScrubbing || mainVideo.paused) return;
                 const playheadPx = t * PX_PER_SEC;
-                const containerW = timelineScrollArea.clientWidth;
+                const visibleW = timelineScrollArea.clientWidth;
+                if (!visibleW) return;
                 const scrollLeft = timelineScrollArea.scrollLeft;
-                const leftMargin = 192;
-                const visibleW = containerW - leftMargin;
-                const relativePlayheadPx = playheadPx - scrollLeft - leftMargin;
-                if (relativePlayheadPx > visibleW * 0.85) {
-                    timelineScrollArea.scrollLeft = playheadPx - visibleW * 0.5 + leftMargin;
-                } else if (relativePlayheadPx < visibleW * 0.15) {
-                    timelineScrollArea.scrollLeft = Math.max(0, playheadPx - leftMargin - 50);
+                const relX = playheadPx - scrollLeft;
+                if (relX > visibleW * 0.9 || relX < 0) {
+                    timelineScrollArea.scrollLeft = Math.max(0, playheadPx - visibleW * 0.2);
                 }
             }
 
@@ -1657,27 +1689,45 @@
                 if (dur && !isNaN(dur) && isFinite(dur)) {
                     videoScrubber.max = 100;
                     videoTimecode.textContent = `${fmtTimecode(0)} / ${fmtTimecode(dur)}`;
-                    timelinePlayhead.style.left = '0px';
+                    timelinePlayhead.style.left = `${(mainVideo.currentTime || 0) * PX_PER_SEC}px`;
                     buildTimelineRuler(dur);
                     preloadAudioPool();
                 }
             };
             mainVideo.addEventListener('loadedmetadata', handleMetadata);
             mainVideo.addEventListener('loadedmetadata', () => {
-                mainVideo.volume = 0.4; // Baja el video original al 40% para que la voz de la IA destaque
+                // El video conserva SIEMPRE su volumen original por defecto (100%); el usuario lo controla desde su PC o móvil
+                mainVideo.volume = 1.0;
+                mainVideo.muted = false;
             });
             mainVideo.addEventListener('durationchange', handleMetadata);
             if (mainVideo.readyState >= 1) {
                 handleMetadata();
             }
 
-            mainVideo.addEventListener('timeupdate', () => { if (!isScrubbing) updatePlayheadUI(mainVideo.currentTime); });
+            mainVideo.addEventListener('timeupdate', () => {
+                if (!isScrubbing && !isDraggingPlayhead) {
+                    updatePlayheadUI(mainVideo.currentTime);
+                }
+            });
             mainVideo.addEventListener('seeking', () => {
-                updatePlayheadUI(mainVideo.currentTime);
+                if (!isScrubbing && !isDraggingPlayhead) {
+                    updatePlayheadUI(mainVideo.currentTime);
+                }
                 stopActiveAudio();
             });
             mainVideo.addEventListener('seeked', () => {
+                if (pendingVideoSeekTime !== null && Math.abs(mainVideo.currentTime - pendingVideoSeekTime) > 0.04) {
+                    const nextT = pendingVideoSeekTime;
+                    pendingVideoSeekTime = null;
+                    try { mainVideo.currentTime = nextT; } catch (_) {}
+                } else {
+                    pendingVideoSeekTime = null;
+                }
                 syncPlayedBlocksOnSeek(mainVideo.currentTime);
+                if (!isDraggingPlayhead && !isScrubbing && !mainVideo.paused) {
+                    tickAudioEngine(mainVideo.currentTime);
+                }
             });
             mainVideo.addEventListener('play', () => {
                 videoPlayIcon.textContent = 'pause';
@@ -1720,11 +1770,18 @@
             const fsVolumeSlider = document.getElementById('fs-volume-slider');
             const fsFullscreenBtn = document.getElementById('fs-fullscreen-btn');
 
-            let masterVolume = 1.0;
+            // Volumen EXCLUSIVO para la voz generada con IA (el video mantiene siempre su volumen original 1.0)
+            const savedAiVol = parseFloat(localStorage.getItem('audescai_ai_voice_volume'));
+            let aiVoiceVolume = (!isNaN(savedAiVol) && savedAiVol >= 0 && savedAiVol <= 1) ? savedAiVol : 1.0;
+            let isAiVoiceMuted = false;
             let isFullscreenMode = false;
             let fsHideTimeout = null;
 
-            let prevVolume = masterVolume > 0 ? masterVolume : 0.8;
+            let prevAiVoiceVolume = aiVoiceVolume > 0 ? aiVoiceVolume : 0.8;
+
+            function getEffectiveAiVolume() {
+                return isAiVoiceMuted ? 0 : Math.max(0, Math.min(1, aiVoiceVolume));
+            }
 
             function updateVolumeSliderTrack(el, val) {
                 if (!el) return;
@@ -1747,46 +1804,61 @@
                     videoVolumeSlider.value = currentVal;
                     updateVolumeSliderTrack(videoVolumeSlider, currentVal);
                 }
-                const iconName = isMuted || val === 0 ? 'volume_off' : (val < 0.5 ? 'volume_down' : 'volume_up');
+                if (fsVolumeSlider) {
+                    fsVolumeSlider.value = currentVal;
+                    updateVolumeSliderTrack(fsVolumeSlider, currentVal);
+                }
+                const iconName = (isMuted || val === 0) ? 'volume_off' : (val < 0.5 ? 'volume_down' : 'volume_up');
                 if (videoVolumeIcon) videoVolumeIcon.textContent = iconName;
                 if (fsVolumeIcon) fsVolumeIcon.textContent = iconName;
             }
 
+            function applyAiVoiceVolume() {
+                // Garantizar que el video siempre conserve su volumen nativo por defecto
+                if (mainVideo.volume !== 1.0) mainVideo.volume = 1.0;
+                if (mainVideo.muted) mainVideo.muted = false;
+
+                const effectiveVol = getEffectiveAiVolume();
+                audioPool.forEach(a => { a.volume = effectiveVol; });
+                if (currentPlayingAudio) currentPlayingAudio.volume = effectiveVol;
+                if (typeof currentVoicePreviewAudio !== 'undefined' && currentVoicePreviewAudio) {
+                    currentVoicePreviewAudio.volume = effectiveVol;
+                }
+                try { localStorage.setItem('audescai_ai_voice_volume', String(aiVoiceVolume)); } catch (_) {}
+                syncVolumeUI(aiVoiceVolume, isAiVoiceMuted);
+            }
+
+            mainVideo.volume = 1.0;
+            mainVideo.muted = false;
+            syncVolumeUI(aiVoiceVolume, isAiVoiceMuted);
+
             if (videoVolumeSlider) {
-                updateVolumeSliderTrack(videoVolumeSlider, masterVolume);
+                updateVolumeSliderTrack(videoVolumeSlider, getEffectiveAiVolume());
                 videoVolumeSlider.addEventListener('input', (e) => {
                     const val = parseFloat(e.target.value);
-                    masterVolume = val;
-                    if (val > 0) prevVolume = val;
-                    if (val === 0) {
-                        mainVideo.muted = true;
-                        mainVideo.volume = 0;
+                    aiVoiceVolume = isNaN(val) ? 1.0 : Math.max(0, Math.min(1, val));
+                    if (aiVoiceVolume > 0) {
+                        prevAiVoiceVolume = aiVoiceVolume;
+                        isAiVoiceMuted = false;
                     } else {
-                        mainVideo.muted = false;
-                        mainVideo.volume = val * 0.4;
+                        isAiVoiceMuted = true;
                     }
-                    audioPool.forEach(a => { a.volume = val; });
-                    syncVolumeUI(val, mainVideo.muted);
+                    applyAiVoiceVolume();
                 });
             }
 
             videoVolumeBtn?.addEventListener('click', () => {
-                const currentSliderVal = parseFloat(videoVolumeSlider?.value || masterVolume);
-                if (!mainVideo.muted && currentSliderVal > 0) {
-                    prevVolume = currentSliderVal || 0.8;
-                    mainVideo.muted = true;
-                    mainVideo.volume = 0;
-                    audioPool.forEach(a => { a.volume = 0; });
-                    syncVolumeUI(0, true);
-                    showToast('Audio silenciado', 'info');
+                if (!isAiVoiceMuted && aiVoiceVolume > 0) {
+                    prevAiVoiceVolume = aiVoiceVolume || 0.8;
+                    isAiVoiceMuted = true;
+                    applyAiVoiceVolume();
+                    showToast('Voz IA silenciada', 'info');
                 } else {
-                    const targetVol = prevVolume > 0 ? prevVolume : 0.8;
-                    masterVolume = targetVol;
-                    mainVideo.muted = false;
-                    mainVideo.volume = targetVol * 0.4;
-                    audioPool.forEach(a => { a.volume = targetVol; });
-                    syncVolumeUI(targetVol, false);
-                    showToast('Audio activado', 'info');
+                    const targetVol = prevAiVoiceVolume > 0 ? prevAiVoiceVolume : 0.8;
+                    aiVoiceVolume = targetVol;
+                    isAiVoiceMuted = false;
+                    applyAiVoiceVolume();
+                    showToast('Voz IA activada', 'info');
                 }
             });
 
@@ -1838,7 +1910,7 @@
                         document.body.classList.add('overflow-hidden');
                         if (fsControlsBar) fsControlsBar.classList.remove('hidden');
                         syncPlayIcons();
-                        syncVolumeUI(masterVolume, mainVideo.muted);
+                        syncVolumeUI(aiVoiceVolume, isAiVoiceMuted);
                         resetFsControlsTimer();
                     } else {
                         videoWrapper?.classList.remove('fullscreen-active');
@@ -1858,7 +1930,7 @@
                                 isFullscreenMode = true;
                                 if (fsControlsBar) fsControlsBar.classList.remove('hidden');
                                 syncPlayIcons();
-                                syncVolumeUI(masterVolume, mainVideo.muted);
+                                syncVolumeUI(aiVoiceVolume, isAiVoiceMuted);
                                 resetFsControlsTimer();
                             }).catch(() => {
                                 isFullscreenMode = true;
@@ -1866,7 +1938,7 @@
                                 document.body.classList.add('overflow-hidden');
                                 if (fsControlsBar) fsControlsBar.classList.remove('hidden');
                                 syncPlayIcons();
-                                syncVolumeUI(masterVolume, mainVideo.muted);
+                                syncVolumeUI(aiVoiceVolume, isAiVoiceMuted);
                                 resetFsControlsTimer();
                             });
                         } else {
@@ -1875,7 +1947,7 @@
                             document.body.classList.add('overflow-hidden');
                             if (fsControlsBar) fsControlsBar.classList.remove('hidden');
                             syncPlayIcons();
-                            syncVolumeUI(masterVolume, mainVideo.muted);
+                            syncVolumeUI(aiVoiceVolume, isAiVoiceMuted);
                             resetFsControlsTimer();
                         }
                     } else {
@@ -1900,7 +1972,7 @@
                         videoWrapper?.classList.add('fullscreen-active');
                         if (fsControlsBar) fsControlsBar.classList.remove('hidden');
                         syncPlayIcons();
-                        syncVolumeUI(masterVolume, mainVideo.muted);
+                        syncVolumeUI(aiVoiceVolume, isAiVoiceMuted);
                         resetFsControlsTimer();
                     } else {
                         videoWrapper?.classList.remove('fullscreen-active');
@@ -1940,34 +2012,31 @@
                 fsVolumeSlider.addEventListener('input', (e) => {
                     e.stopPropagation();
                     const val = parseFloat(e.target.value);
-                    masterVolume = val;
-                    if (val === 0) {
-                        mainVideo.muted = true;
-                        mainVideo.volume = 0;
+                    aiVoiceVolume = isNaN(val) ? 1.0 : Math.max(0, Math.min(1, val));
+                    if (aiVoiceVolume > 0) {
+                        prevAiVoiceVolume = aiVoiceVolume;
+                        isAiVoiceMuted = false;
                     } else {
-                        mainVideo.muted = false;
-                        mainVideo.volume = val * 0.4;
+                        isAiVoiceMuted = true;
                     }
-                    audioPool.forEach(a => { a.volume = val; });
-                    syncVolumeUI(val, mainVideo.muted);
+                    applyAiVoiceVolume();
                     resetFsControlsTimer();
                 });
             }
 
             fsVolumeBtn?.addEventListener('click', (e) => {
                 e.stopPropagation();
-                mainVideo.muted = !mainVideo.muted;
-                if (mainVideo.muted) {
-                    audioPool.forEach(a => { a.volume = 0; });
-                    syncVolumeUI(0, true);
-                    showToast('Audio silenciado', 'info');
+                if (!isAiVoiceMuted && aiVoiceVolume > 0) {
+                    prevAiVoiceVolume = aiVoiceVolume || 0.8;
+                    isAiVoiceMuted = true;
+                    applyAiVoiceVolume();
+                    showToast('Voz IA silenciada', 'info');
                 } else {
-                    const targetVol = masterVolume > 0 ? masterVolume : 1.0;
-                    masterVolume = targetVol;
-                    mainVideo.volume = targetVol * 0.4;
-                    audioPool.forEach(a => { a.volume = targetVol; });
-                    syncVolumeUI(targetVol, false);
-                    showToast('Audio activado', 'info');
+                    const targetVol = prevAiVoiceVolume > 0 ? prevAiVoiceVolume : 0.8;
+                    aiVoiceVolume = targetVol;
+                    isAiVoiceMuted = false;
+                    applyAiVoiceVolume();
+                    showToast('Voz IA activada', 'info');
                 }
                 resetFsControlsTimer();
             });
@@ -1992,63 +2061,135 @@
             });
 
             // ═══════════════════════════════════════════════════════════
-            //  SCRUBBER CON POINTER CAPTURE
+            //  SCRUBBER Y CABEZAL VERTICAL (CLIC EXACTO Y ARRASTRE FLUIDO)
             // ═══════════════════════════════════════════════════════════
-            videoScrubber.addEventListener('pointerdown', (e) => {
-                activeBlockId = null;
-                if (typeof adText !== 'undefined' && adText) adText.value = '';
-                if (typeof renderTimeline === 'function') renderTimeline();
-                if (typeof updateDynamicButtonState === 'function') updateDynamicButtonState();
-                isScrubbing = true;
-                videoScrubber.setPointerCapture(e.pointerId);
-                mainVideo.pause();
-                let currentVal = parseFloat(videoScrubber.value);
-                document.documentElement.style.setProperty('--seek-before-width', currentVal + '%');
-            });
-            videoScrubber.addEventListener('pointermove', (e) => {
-                if (!isScrubbing) return;
-                let currentVal = parseFloat(videoScrubber.value);
-                document.documentElement.style.setProperty('--seek-before-width', currentVal + '%');
-                const t = (currentVal / 100) * (mainVideo.duration || 0);
-                mainVideo.currentTime = t;
-                updatePlayheadUI(t);
-            });
-            videoScrubber.addEventListener('pointerup', (e) => {
-                isScrubbing = false;
-                videoScrubber.releasePointerCapture(e.pointerId);
-                let currentVal = parseFloat(videoScrubber.value);
-                document.documentElement.style.setProperty('--seek-before-width', currentVal + '%');
-                mainVideo.currentTime = (currentVal / 100) * (mainVideo.duration || 0);
-            });
-            let isDraggingPlayhead = false;
-
-            function scrubTimeline(clientX) {
-                const rect = timelineRuler.getBoundingClientRect();
-                const x = clientX - rect.left + timelineScrollArea.scrollLeft;
-                const t = x / PX_PER_SEC;
-                mainVideo.currentTime = Math.max(0, Math.min(mainVideo.duration || 0, t));
-                updatePlayheadUI(mainVideo.currentTime);
+            function seekVideoSmooth(targetT, forceImmediate = false) {
+                const dur = (mainVideo.duration && isFinite(mainVideo.duration) && mainVideo.duration > 0) ? mainVideo.duration : 0;
+                const clamped = dur > 0 ? Math.max(0, Math.min(dur, targetT)) : Math.max(0, targetT);
+                lastScrubTime = clamped;
+                if (forceImmediate || !mainVideo.seeking) {
+                    pendingVideoSeekTime = null;
+                    try { mainVideo.currentTime = clamped; } catch (_) {}
+                } else {
+                    pendingVideoSeekTime = clamped;
+                }
             }
 
-            timelineRuler.addEventListener('mousedown', (e) => {
-                activeBlockId = null;
-                if (typeof adText !== 'undefined' && adText) adText.value = '';
-                if (typeof renderTimeline === 'function') renderTimeline();
-                if (typeof updateDynamicButtonState === 'function') updateDynamicButtonState();
-                isDraggingPlayhead = true;
-                scrubTimeline(e.clientX);
+            function scrubTopBarAtClientX(clientX, forceImmediate = false) {
+                const barContainer = videoScrubber.parentElement || videoScrubber;
+                const rect = barContainer.getBoundingClientRect();
+                if (!rect.width) return;
+                const pct = Math.max(0, Math.min(100, ((clientX - rect.left) / rect.width) * 100));
+                videoScrubber.value = pct;
+                document.documentElement.style.setProperty('--seek-before-width', pct + '%');
+                const dur = (mainVideo.duration && isFinite(mainVideo.duration)) ? mainVideo.duration : 0;
+                const t = (pct / 100) * dur;
+                const ph = document.getElementById('timeline-playhead');
+                if (ph) ph.style.left = `${t * PX_PER_SEC}px`;
+                videoTimecode.textContent = `${fmtTimecode(t)} / ${fmtTimecode(dur)}`;
+                seekVideoSmooth(t, forceImmediate);
+            }
+
+            videoScrubber.addEventListener('pointerdown', (e) => {
+                if (e.button !== undefined && e.button !== 0) return;
+                isScrubbing = true;
+                stopActiveAudio();
+                deselectActiveBlockSilently();
+                scrubTopBarAtClientX(e.clientX, true);
                 e.preventDefault();
             });
 
-            window.addEventListener('mousemove', (e) => {
+            function deselectActiveBlockSilently() {
+                if (activeBlockId !== null) {
+                    activeBlockId = null;
+                    if (typeof adText !== 'undefined' && adText) adText.value = '';
+                    const elements = timelineAudioTrack.querySelectorAll('.audio-block');
+                    elements.forEach(el => {
+                        const elId = parseInt(el.getAttribute('data-id'));
+                        const color = getBlockColor(elId);
+                        if (color) {
+                            el.className = `audio-block absolute h-16 top-4 rounded cursor-pointer flex flex-col justify-center px-2 shadow-md border transition-all ${color.bg} ${color.border} hover:brightness-125`;
+                            const span = el.querySelector('span');
+                            if (span) span.className = 'truncate text-on-surface-variant text-center w-full block px-1';
+                        }
+                    });
+                }
+                if (typeof window._updateDynamicBtn === 'function') window._updateDynamicBtn();
+            }
+
+            function scrubTimeline(clientX, forceImmediate = false) {
+                if (!timelineScrollArea) return;
+                const scrollRect = timelineScrollArea.getBoundingClientRect();
                 if (isDraggingPlayhead) {
-                    scrubTimeline(e.clientX);
+                    const edgeZone = 28;
+                    if (clientX > scrollRect.right - edgeZone) {
+                        timelineScrollArea.scrollLeft += Math.min(28, (clientX - (scrollRect.right - edgeZone)) * 0.6);
+                    } else if (clientX < scrollRect.left + edgeZone && timelineScrollArea.scrollLeft > 0) {
+                        timelineScrollArea.scrollLeft = Math.max(0, timelineScrollArea.scrollLeft - Math.min(28, ((scrollRect.left + edgeZone) - clientX) * 0.6));
+                    }
+                }
+                const x = Math.max(0, (clientX - scrollRect.left) + timelineScrollArea.scrollLeft);
+                const maxDur = (mainVideo.duration && isFinite(mainVideo.duration) && mainVideo.duration > 0) ? mainVideo.duration : 300;
+                const t = Math.max(0, Math.min(maxDur, x / PX_PER_SEC));
+                updatePlayheadUI(t);
+                seekVideoSmooth(t, forceImmediate);
+                if (typeof window._updateDynamicBtn === 'function') window._updateDynamicBtn(t);
+            }
+
+            function startTimelinePlayheadDrag(e) {
+                if (e.button !== undefined && e.button !== 0) return;
+                isDraggingPlayhead = true;
+                stopActiveAudio();
+                deselectActiveBlockSilently();
+                scrubTimeline(e.clientX, true);
+                e.preventDefault();
+            }
+
+            // Agarrar directamente la línea vertical (playhead) en cualquier punto de su altura
+            timelinePlayhead?.addEventListener('pointerdown', (e) => {
+                e.stopPropagation();
+                startTimelinePlayheadDrag(e);
+            });
+
+            // Clic y arrastre en cualquier parte de la regla superior o de la pista de la barra de tiempo
+            timelineScrollArea?.addEventListener('pointerdown', (e) => {
+                if (e.target.closest('#timeline-playhead')) {
+                    e.stopPropagation();
+                    startTimelinePlayheadDrag(e);
+                    return;
+                }
+                // Si el usuario hizo clic sobre un bloque de audio o sus tiradores, dejar actuar a interact.js
+                if (e.target.closest('.audio-block')) return;
+                startTimelinePlayheadDrag(e);
+            });
+
+            window.addEventListener('pointermove', (e) => {
+                if (isDraggingPlayhead) {
+                    scrubTimeline(e.clientX, false);
+                } else if (isScrubbing) {
+                    scrubTopBarAtClientX(e.clientX, false);
                 }
             });
 
-            window.addEventListener('mouseup', () => {
-                isDraggingPlayhead = false;
-            });
+            function finishAllScrubbing() {
+                if (isDraggingPlayhead) {
+                    isDraggingPlayhead = false;
+                    seekVideoSmooth(lastScrubTime, true);
+                    syncPlayedBlocksOnSeek(lastScrubTime);
+                    if (!mainVideo.paused) tickAudioEngine(lastScrubTime);
+                    if (typeof window._updateDynamicBtn === 'function') window._updateDynamicBtn(lastScrubTime);
+                }
+                if (isScrubbing) {
+                    isScrubbing = false;
+                    seekVideoSmooth(lastScrubTime, true);
+                    syncPlayedBlocksOnSeek(lastScrubTime);
+                    if (!mainVideo.paused) tickAudioEngine(lastScrubTime);
+                    if (typeof window._updateDynamicBtn === 'function') window._updateDynamicBtn(lastScrubTime);
+                }
+            }
+
+            window.addEventListener('pointerup', finishAllScrubbing);
+            window.addEventListener('pointercancel', finishAllScrubbing);
 
             // ═══════════════════════════════════════════════════════════
             //  REGLA DINÁMICA CON SUBDIVISIONES
@@ -2067,9 +2208,13 @@
                 totalDur = totalDur || (mainVideo?.duration || 300);
                 const playhead = document.getElementById('timeline-playhead');
                 timelineRuler.innerHTML = '';
-                if (playhead) timelineRuler.appendChild(playhead);
-                const canvas = document.getElementById('timeline-canvas');
-                if (canvas) canvas.style.width = `${Math.ceil(totalDur * PX_PER_SEC) + 400}px`;
+                if (playhead) {
+                    playhead.style.left = `${(mainVideo?.currentTime || 0) * PX_PER_SEC}px`;
+                    timelineRuler.appendChild(playhead);
+                }
+                const contentWidth = `${Math.ceil(totalDur * PX_PER_SEC) + 400}px`;
+                timelineRuler.style.width = contentWidth;
+                if (timelineAudioTrack) timelineAudioTrack.style.width = contentWidth;
                 const videoBlock = document.getElementById('timeline-video-block');
                 if (videoBlock) {
                     videoBlock.style.width = `${totalDur * PX_PER_SEC}px`;
@@ -2172,7 +2317,7 @@
                 blocks.forEach(b => {
                     if (!b.text || !b.text.trim()) return;
 
-                    const voice = b.voice || 'es-ES-AlvaroNeural';
+                    const voice = b.voice || 'es-MX-JorgeNeural';
                     let targetUrl = b.audio_url;
 
                     // Ajuste adaptativo de velocidad si el texto es muy largo para el espacio disponible
@@ -2191,7 +2336,7 @@
                     const existing = audioPool.get(b.id);
                     // Si ya existe y conserva el mismo texto, voz y URL, mantener el buffer en memoria intacto
                     if (existing && existing._meta && existing._meta.text === b.text && existing._meta.voice === voice && existing._meta.url === targetUrl) {
-                        existing.volume = mainVideo.muted ? 0 : (typeof masterVolume !== 'undefined' ? masterVolume : 1.0);
+                        existing.volume = getEffectiveAiVolume();
                         return;
                     }
 
@@ -2203,7 +2348,7 @@
                     const a = new Audio();
                     a.preload = 'auto';
                     a.src = targetUrl;
-                    a.volume = mainVideo.muted ? 0 : (typeof masterVolume !== 'undefined' ? masterVolume : 1.0);
+                    a.volume = getEffectiveAiVolume();
                     a.playbackRate = mainVideo.playbackRate || 1.0;
                     a._meta = { text: b.text, voice: voice, url: targetUrl };
 
@@ -2270,8 +2415,8 @@
                             currentPlayingAudio = a;
                             playingAudioId = b.id;
 
-                            // Sincronizar volumen y velocidad exacta con el video
-                            a.volume = mainVideo.muted ? 0 : (typeof masterVolume !== 'undefined' ? masterVolume : 1.0);
+                            // Sincronizar volumen exclusivo de la voz IA y velocidad exacta con el video
+                            a.volume = getEffectiveAiVolume();
                             a.playbackRate = mainVideo.playbackRate || 1.0;
 
                             // Sincronización de offset si el video arrancó unos milisegundos dentro del bloque
@@ -2373,6 +2518,8 @@
                     el.className = `audio-block absolute h-16 top-4 rounded cursor-pointer flex flex-col justify-center px-2 shadow-md border transition-all ${active ? `${color.activeBg} ${color.activeBorder}` : `${color.bg} ${color.border} hover:brightness-125`}`;
                     if (entranceDelay > 0) el.style.animation = `blockCascade 0.4s cubic-bezier(0.34, 1.56, 0.64, 1) ${entranceDelay}s both`;
                     el.style.backgroundImage = '';
+                    if (color.fadeStrong) el.style.setProperty('--handle-fade-strong', color.fadeStrong);
+                    if (color.fadeMid) el.style.setProperty('--handle-fade-mid', color.fadeMid);
 
                     // Posicionamiento absoluto inicial gobernado por el estado maestro
                     el.style.left = `${b.start * PX_PER_SEC}px`;
@@ -2717,6 +2864,10 @@
                 startTimeInput.value = fmtTimecode(block.start);
                 endTimeInput.value = fmtTimecode(block.end);
                 voiceSelect.value = block.voice || 'es-MX-JorgeNeural';
+                const vLabelEl = document.getElementById('voice-dropdown-label');
+                if (vLabelEl && typeof VOICE_CLEAN_NAMES !== 'undefined') {
+                    vLabelEl.textContent = VOICE_CLEAN_NAMES[voiceSelect.value] || 'Jorge';
+                }
                 document.getElementById('voiceRateSelect').value = block.rate || '+0%';
                 adText.value = block.text || '';
                 refreshDurationDisplay();
@@ -2892,12 +3043,13 @@
                     voiceVisualInterval = null;
                 }
 
-                const selected = voiceSelect.value || 'es-ES-AlvaroNeural';
-                const demoText = VOICE_DEMO_TEXTS[selected] || `Hola, soy ${VOICE_CLEAN_NAMES[selected] || 'narrador'}. Esta es una demostración de mi voz.`;
+                const selected = voiceSelect.value || 'es-MX-JorgeNeural';
+                const demoText = VOICE_DEMO_TEXTS[selected] || `Hola, soy ${VOICE_CLEAN_NAMES[selected] || 'Jorge'}. Esta es una demostración de mi voz.`;
                 const rateSelected = document.getElementById('voiceRateSelect').value;
                 const url = `${FLASK_API}/api/tts?text=${encodeURIComponent(demoText)}&voice=${encodeURIComponent(selected)}&rate=${encodeURIComponent(rateSelected)}`;
 
                 const audio = new Audio(url);
+                audio.volume = getEffectiveAiVolume();
                 currentVoicePreviewAudio = audio;
 
                 testVoiceIcon.classList.add('hidden');
@@ -3037,16 +3189,17 @@
                     // 2. Persistir bloques actuales en Firestore
                     await persistData();
 
-                    // 3. Enviar al backend los bloques editados actualmente
+                    // 3. Enviar al backend los bloques editados actualmente con el volumen elegido de la voz IA
                     const payload = {
                         video_url: videoUrl,
                         proyecto_id: id_proyecto,
+                        ad_volume: getEffectiveAiVolume(),
                         bloques: blocks.map(b => ({
                             id: b.id,
                             text: b.text || '',
                             start: Number(b.start || 0),
                             end: Number(b.end || 0),
-                            voice: b.voice || 'es-ES-AlvaroNeural',
+                            voice: b.voice || 'es-MX-JorgeNeural',
                             rate: b.rate || '+0%'
                         }))
                     };
@@ -3122,12 +3275,13 @@
                     const payload = {
                         video_url: videoUrl,
                         proyecto_id: id_proyecto,
+                        ad_volume: getEffectiveAiVolume(),
                         bloques: blocks.map(b => ({
                             id: b.id,
                             start: b.start,
                             end: b.end,
                             text: b.text,
-                            voice: b.voice,
+                            voice: b.voice || 'es-MX-JorgeNeural',
                             rate: b.rate || '+0%',
                             audio_url: b.audio_url || null
                         }))
@@ -3243,10 +3397,10 @@
 
             // 2. Custom Dropdowns
             const voices = [
-                { val: "es-ES-AlvaroNeural", title: "Álvaro", sub: "Voz Masculina (España)" },
-                { val: "es-ES-ElviraNeural", title: "Elvira", sub: "Voz Femenina (España)" },
                 { val: "es-MX-JorgeNeural", title: "Jorge", sub: "Voz Masculina (México)" },
                 { val: "es-MX-DaliaNeural", title: "Dalia", sub: "Voz Femenina (México)" },
+                { val: "es-ES-AlvaroNeural", title: "Álvaro", sub: "Voz Masculina (España)" },
+                { val: "es-ES-ElviraNeural", title: "Elvira", sub: "Voz Femenina (España)" },
                 { val: "es-US-AlonsoNeural", title: "Alonso", sub: "Voz Masculina (EE.UU.)" },
                 { val: "es-US-PalomaNeural", title: "Paloma", sub: "Voz Femenina (EE.UU.)" }
             ];
@@ -3378,11 +3532,11 @@
                 const addBtn = originalAddBtn.cloneNode(true);
                 originalAddBtn.parentNode.replaceChild(addBtn, originalAddBtn);
 
-                function updateDynamicButtonState() {
+                function updateDynamicButtonState(overrideT) {
                     if (!addBtn) return;
 
                     // Check if playhead crosses a block
-                    const t = mainVideo.currentTime;
+                    const t = (typeof overrideT === 'number' && !isNaN(overrideT)) ? overrideT : mainVideo.currentTime;
                     const blockUnderPlayhead = blocks.find(b => t >= b.start && t <= b.end);
 
                     // Check if a block is active (clicked)
@@ -3402,6 +3556,7 @@
                         addBtn.classList.add('bg-red-600', 'hover:bg-red-700');
                     }
                 }
+                window._updateDynamicBtn = updateDynamicButtonState;
 
                 addBtn.addEventListener('click', () => {
                     if (window.blockToEdit) {
@@ -3418,7 +3573,7 @@
                 });
 
                 // Hook into timeupdate to change button state
-                mainVideo.addEventListener('timeupdate', updateDynamicButtonState);
+                mainVideo.addEventListener('timeupdate', () => updateDynamicButtonState());
 
                 // Also need to hook into selectBlock
                 const originalSelectBlock = selectBlock;
@@ -3426,19 +3581,6 @@
                     originalSelectBlock(id, skipRender, focusText);
                     updateDynamicButtonState();
                 };
-
-                // Unselect on timeline click if no block is clicked (optional, but good for UI)
-
-                if (timelineCanvas) {
-                    timelineCanvas.addEventListener('click', (e) => {
-                        if (e.target.id === 'timeline-canvas' || e.target.id === 'timeline-audio-track') {
-                            activeBlockId = null;
-                            if (typeof adText !== 'undefined' && adText) adText.value = '';
-                            renderTimeline();
-                            updateDynamicButtonState();
-                        }
-                    });
-                }
             }
             // --- END NEW DYNAMIC BUTTON LOGIC ---
 
