@@ -115,14 +115,70 @@ from PIL import Image
 import edge_tts
 from silero_vad import load_silero_vad, get_speech_timestamps, read_audio
 
-# Inicialización de Valkey / Redis para comunicación entre contenedores
+# Inicialización de Valkey / Redis para comunicación entre contenedores (sin fallback silencioso a localhost en producción)
 import redis
 
-def obtener_broker_url():
-    raw_url = os.environ.get('CELERY_BROKER_URL', 'redis://localhost:6379/0')
-    return (raw_url or 'redis://localhost:6379/0').strip().strip('"').strip("'")
+IS_CONTAINER_ENV = os.path.exists("/.dockerenv") or any(k.upper().startswith("COOLIFY_") for k in os.environ)
+
+def _limpiar_url_env(val):
+    if not val:
+        return ""
+    cleaned = str(val).strip().strip('"').strip("'").strip()
+    for prefix in ("CELERY_BROKER_URL=", "CELERY_RESULT_BACKEND=", "REDIS_URL=", "VALKEY_URL=", "BROKER_URL="):
+        if cleaned.upper().startswith(prefix):
+            cleaned = cleaned[len(prefix):].strip().strip('"').strip("'").strip()
+    return cleaned
+
+def inspeccionar_env_redis():
+    """Devuelve lista segura (solo nombres y longitudes, sin secretos) de variables relevantes vistas por el proceso."""
+    relevant = []
+    for raw_k, raw_v in sorted(os.environ.items()):
+        ku = raw_k.upper()
+        if any(tok in ku for tok in ("CELERY", "REDIS", "VALKEY", "BROKER", "COOLIFY", "CONTAINER_CMD", "PUBLIC_API")):
+            val_len = len(str(raw_v).strip()) if raw_v is not None else 0
+            relevant.append(f"{repr(raw_k)}(len={val_len})")
+    return relevant
+
+def resolver_urls_celery():
+    """
+    Resuelve broker_url y result_backend_url leyendo CELERY_BROKER_URL (y variantes) tolerando espacios invisibles
+    en nombres/valores. Si CELERY_RESULT_BACKEND no está definida, usa automáticamente CELERY_BROKER_URL.
+    En producción/Docker NUNCA cae silenciosamente a localhost:6379.
+    """
+    normalized_env = {}
+    for raw_k, raw_v in os.environ.items():
+        clean_k = re.sub(r'[\s\u200b\ufeff\xa0]+', '', raw_k).upper()
+        cleaned_v = _limpiar_url_env(raw_v)
+        if cleaned_v and clean_k not in normalized_env:
+            normalized_env[clean_k] = cleaned_v
+
+    resolved_broker = (
+        normalized_env.get("CELERY_BROKER_URL")
+        or normalized_env.get("REDIS_URL")
+        or normalized_env.get("VALKEY_URL")
+        or normalized_env.get("BROKER_URL")
+        or normalized_env.get("CELERY_RESULT_BACKEND")
+        or ""
+    )
+
+    resolved_backend = normalized_env.get("CELERY_RESULT_BACKEND") or resolved_broker
+
+    if resolved_broker:
+        # Exportar ambas variables normalizadas para que Celery/Kombu nunca caiga a localhost internamente
+        os.environ["CELERY_BROKER_URL"] = resolved_broker
+        os.environ["CELERY_RESULT_BACKEND"] = resolved_backend
+        return resolved_broker, resolved_backend, True
+
+    if not IS_CONTAINER_ENV:
+        local_default = "redis://127.0.0.1:6379/0"
+        return local_default, local_default, True
+
+    # En contenedor (Coolify/Docker) sin CELERY_BROKER_URL: NO hacer fallback silencioso a localhost:6379
+    return "", "", False
 
 def enmascarar_broker_url(url):
+    if not url:
+        return "<NO_CONFIGURADO>"
     try:
         parsed = urlparse(url)
         host = parsed.hostname or "unknown"
@@ -132,9 +188,24 @@ def enmascarar_broker_url(url):
     except Exception:
         return "redis://<masked>"
 
-broker_url = obtener_broker_url()
+broker_url, result_backend_url, BROKER_CONFIGURED = resolver_urls_celery()
+
+print("=" * 72, flush=True)
+print(f"[Startup Env Check] Entorno contenedor/Coolify: {IS_CONTAINER_ENV}", flush=True)
+print(f"[Startup Env Check] Variables relevantes detectadas: {inspeccionar_env_redis()}", flush=True)
+print(f"[Startup Env Check] CELERY_BROKER_URL configurada: {BROKER_CONFIGURED} -> {enmascarar_broker_url(broker_url)}", flush=True)
+print(f"[Startup Env Check] CELERY_RESULT_BACKEND efectiva: {enmascarar_broker_url(result_backend_url)}", flush=True)
+if IS_CONTAINER_ENV and not BROKER_CONFIGURED:
+    print(
+        "[Startup CRITICAL] CELERY_BROKER_URL NO fue inyectada en Runtime a este contenedor. "
+        "Revisa en Coolify > Environment Variables que esté activada en Runtime / Production y haz Redeploy.",
+        flush=True
+    )
+print("=" * 72, flush=True)
+
+_initial_redis_target = broker_url if broker_url else "redis://broker-no-configurado-en-coolify:6379/0"
 redis_client = redis.Redis.from_url(
-    broker_url,
+    _initial_redis_target,
     socket_connect_timeout=8,
     socket_timeout=15,
     health_check_interval=25,
@@ -364,19 +435,32 @@ Mal: 'Un tipo esta triste.'
 app = Flask(__name__)
 CORS(app)
 
-# Configuración de Celery compatible con Valkey 9 y reconexión automática
-broker_url = obtener_broker_url()
+# Configuración de Celery compatible con Valkey 9 (broker y result_backend unificados a CELERY_BROKER_URL)
+_effective_broker = broker_url if broker_url else "redis://broker-no-configurado-en-coolify:6379/0"
+_effective_backend = result_backend_url if result_backend_url else _effective_broker
+
 celery_app = Celery(
     'tu_script',
-    broker=broker_url,
-    backend=broker_url
+    broker=_effective_broker,
+    backend=_effective_backend
 )
 celery_app.conf.update(
-    task_track_started=True,
+    broker_url=_effective_broker,
+    result_backend=_effective_backend,
+    task_ignore_result=True,
+    task_track_started=False,
     task_time_limit=1800,  # 30 minutos de límite
+    broker_connection_retry=True,
     broker_connection_retry_on_startup=True,
     broker_connection_max_retries=5,
+    redis_retry_on_timeout=True,
     broker_transport_options={
+        'socket_timeout': 15,
+        'socket_connect_timeout': 10,
+        'health_check_interval': 25,
+        'retry_on_timeout': True,
+    },
+    result_backend_transport_options={
         'socket_timeout': 15,
         'socket_connect_timeout': 10,
         'health_check_interval': 25,
@@ -387,20 +471,31 @@ celery_app.conf.update(
 
 @app.route('/api/health', methods=['GET'])
 def api_health():
-    """Diagnóstico rápido de conectividad entre SERVIDOR_WEB_TECH y Valkey/Celery."""
+    """Diagnóstico rápido de conectividad y variables de entorno entre SERVIDOR_WEB_TECH y Valkey/Celery."""
     import celery as _cel
     import kombu as _kom
     valkey_ok = False
     valkey_err = None
-    try:
-        valkey_ok = bool(redis_client.ping())
-    except Exception as e_ping:
-        valkey_err = f"{type(e_ping).__name__}: {str(e_ping)}"
+    if not BROKER_CONFIGURED:
+        valkey_err = (
+            "CELERY_BROKER_URL no está presente en os.environ en Runtime dentro de este contenedor. "
+            f"Variables vistas: {inspeccionar_env_redis()}"
+        )
+    else:
+        try:
+            valkey_ok = bool(redis_client.ping())
+        except Exception as e_ping:
+            valkey_err = f"{type(e_ping).__name__}: {str(e_ping)}"
     return jsonify({
         "status": "ok" if valkey_ok else "degraded",
         "valkey_connected": valkey_ok,
         "valkey_error": valkey_err,
+        "broker_configured": BROKER_CONFIGURED,
         "broker": enmascarar_broker_url(broker_url),
+        "result_backend": enmascarar_broker_url(result_backend_url),
+        "in_container": IS_CONTAINER_ENV,
+        "detected_relevant_env": inspeccionar_env_redis(),
+        "all_env_keys": sorted(list(os.environ.keys())),
         "public_api_url": PUBLIC_API_URL,
         "versions": {
             "celery": getattr(_cel, "__version__", "unknown"),
@@ -812,7 +907,7 @@ def generar_audio_pro(texto, i, voz_id, proyecto_id=None, rate="+0%"):
 # ==============================================================================
 # TAREA CELERY: PROCESAMIENTO CON CONTROL DE CONSUMO Y MODELOS OPENROUTER/OPENAI
 # ==============================================================================
-@celery_app.task(name='tu_script.procesar_video_task')
+@celery_app.task(name='tu_script.procesar_video_task', ignore_result=True)
 def procesar_video_task(video_url, api_key, proyecto_id, *args, **kwargs):
     user_email = kwargs.get("user_email") or (args[0] if len(args) > 0 else None)
     uid = kwargs.get("uid") or (args[1] if len(args) > 1 else None)
@@ -1652,7 +1747,20 @@ def api_fase1():
         print(f"[Info] Encolando Fase 1: proyecto={proyecto_id}, email={user_email}, role={role}")
         guardar_fase1_status(proyecto_id, "processing")
 
-        # Encolar tarea en Celery (Valkey/Redis) con diagnóstico explícito y sin modificar paquetes en caliente
+        # Validar que CELERY_BROKER_URL esté inyectada en Runtime (sin caer a localhost:6379 en producción)
+        if not BROKER_CONFIGURED:
+            env_seen = ", ".join(inspeccionar_env_redis()) or "ninguna"
+            msg_cfg = (
+                "CELERY_BROKER_URL no llegó al contenedor SERVIDOR_WEB_TECH en tiempo de ejecución (Runtime). "
+                f"Variables Redis/Celery/Coolify detectadas: [{env_seen}]. "
+                "En Coolify > SERVIDOR_WEB_TECH > Environment Variables asegúrate de guardarla en Production (no Preview), "
+                "con 'Available at Runtime' activado, y pulsa Redeploy."
+            )
+            print(f"[Error Crítico Config] {msg_cfg}", flush=True)
+            guardar_fase1_status(proyecto_id, "error", msg_cfg)
+            raise RuntimeError(msg_cfg)
+
+        # Encolar tarea en Celery (Valkey/Redis) sin cerrar celery_app ni tocar el result backend
         enqueued = False
         last_celery_err = None
         selected_voice = data.get("voice", "es-ES-AlvaroNeural")
@@ -1663,26 +1771,23 @@ def api_fase1():
             try:
                 procesar_video_task.apply_async(
                     args=[video_url, api_key, proyecto_id, user_email, uid, role, tokens_used, tokens_total],
-                    kwargs={"voice": selected_voice, "ocr_enabled": ocr_enabled, "modo": modo}
+                    kwargs={"voice": selected_voice, "ocr_enabled": ocr_enabled, "modo": modo},
+                    ignore_result=True
                 )
                 enqueued = True
                 break
             except Exception as e_cel:
                 last_celery_err = f"{type(e_cel).__name__}: {str(e_cel)}"
-                print(f"[Celery Enqueue Error] Intento {attempt + 1} hacia {enmascarar_broker_url(broker_url)}: {last_celery_err}")
-                try:
-                    celery_app.close()
-                except Exception:
-                    pass
+                print(f"[Celery Enqueue Error] Intento {attempt + 1} hacia {enmascarar_broker_url(broker_url)}: {last_celery_err}", flush=True)
                 time.sleep(0.5)
 
         if not enqueued:
             safe_err = (last_celery_err or "Error desconocido")
-            if broker_url and "://" in broker_url and "@" in broker_url:
-                # Asegurar que nunca se filtre la contraseña del broker al cliente
-                secret_part = broker_url.split("://", 1)[1].split("@", 1)[0]
-                if secret_part:
-                    safe_err = safe_err.replace(secret_part, "***")
+            for u_cand in (broker_url, result_backend_url):
+                if u_cand and "://" in u_cand and "@" in u_cand:
+                    secret_part = u_cand.split("://", 1)[1].split("@", 1)[0]
+                    if secret_part:
+                        safe_err = safe_err.replace(secret_part, "***")
             guardar_fase1_status(proyecto_id, "error", f"Fallo al encolar en Celery: {safe_err}")
             raise RuntimeError(
                 f"No se pudo encolar la tarea en Celery ({enmascarar_broker_url(broker_url)}): {safe_err}"
