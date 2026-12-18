@@ -198,7 +198,7 @@
                                 <h2 class="text-lg font-bold text-white">Videos enviados por Colaboradores (Revisión)</h2>
                             </div>
                             <p class="text-xs text-muted-foreground mt-1">
-                                Revisa el video en el <strong>Editor</strong> o pulsa <strong>Agregar a CineParaCiegos.com</strong> para abrir su formulario guardado y elegir si publicarlo como <strong>Video .MP4</strong> o <strong>Solo Audio .MP3</strong> en <code>/app/catalogo</code>.
+                                Revisa el video en el <strong>Editor</strong> o pulsa <strong>Agregar a CineParaCiegos.com</strong> para abrir su formulario guardado y elegir si publicarlo como <strong>Video .MP4</strong> o <strong>Solo Audio .MP3</strong>.
                             </p>
                         </div>
                         <span id="queue-pending-summary" class="px-3 py-1.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs font-bold shrink-0">
@@ -2501,7 +2501,7 @@
                 const submitBtn = document.getElementById('acf-submit-btn');
                 const origBtn = submitBtn.innerHTML;
                 submitBtn.disabled = true;
-                submitBtn.innerHTML = `<span class="material-symbols-outlined text-[16px] animate-spin">progress_activity</span><span>Publicando en /app/catalogo...</span>`;
+                submitBtn.innerHTML = `<span class="material-symbols-outlined text-[16px] animate-spin">progress_activity</span><span>Publicando película...</span>`;
 
                 try {
                     const idToken = await auth.currentUser.getIdToken(true);

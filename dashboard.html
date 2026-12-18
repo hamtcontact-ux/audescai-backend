@@ -369,7 +369,7 @@
                         </div>
                         <h2 class="text-2xl font-black text-white">Estudio de Colaborador · CineParaCiegos.com</h2>
                         <p class="text-xs text-zinc-300 max-w-2xl leading-relaxed">
-                            Cuenta especial autorizada por el Administrador. Procesa y edita tus obras sin límites de suscripción y usa el botón <strong>Enviar a CineParaCiegos</strong> en cualquiera de tus proyectos para completar su ficha y enviarlo a revisión del Administrador.
+                            Procesa y edita tus obras sin límites de suscripción y usa el botón <strong>Enviar a revisión</strong> en cualquiera de tus proyectos para completar su ficha y postularla al catálogo de CineParaCiegos.
                         </p>
                     </div>
                     <a href="https://cineparaciegos.com" target="_blank" rel="noopener"
@@ -389,7 +389,7 @@
                             <span>Videos de Colaboradores y Catálogo CineParaCiegos.com</span>
                         </h2>
                         <p class="text-xs text-zinc-400 mt-0.5">
-                            Abre cualquier obra en el <strong>Editor</strong> o agrégala / quítala directamente del catálogo público en <code>/app/catalogo</code>.
+                            Abre cualquier obra en el <strong>Editor</strong> o publícala y retírala directamente del catálogo de CineParaCiegos.
                         </p>
                     </div>
                     <span id="dash-admin-colab-count" class="px-3 py-1 rounded-full text-xs font-bold bg-primary/15 text-primary border border-primary/30 w-fit">
@@ -1670,7 +1670,7 @@
                     const isReadyStatus = (proj.status === 'Listo para editar' || proj.status === 'Renderizado');
                     const canShowCatalogAction = isAuthorizedForCatalog && isReadyStatus;
 
-                    let pubBtnLabel = activeRole === 'admin' ? 'Publicar en CineParaCiegos' : 'Enviar a CineParaCiegos';
+                    let pubBtnLabel = activeRole === 'admin' ? 'Publicar en CineParaCiegos' : 'Enviar a revisión';
                     if (proj.estado_publicacion === 'publicada') {
                         pubBtnLabel = activeRole === 'admin' ? 'Editar ficha' : 'Publicado';
                     } else if (proj.estado_publicacion === 'en_revision') {
@@ -2412,7 +2412,7 @@
                     }
                     if (dashPubAudioFile) dashPubAudioFile.accept = '.mp3,.wav,audio/mpeg,audio/wav';
                     if (dashPubAudioLabel) dashPubAudioLabel.textContent = 'Audio Audiodescrito (.MP3 .wav) *';
-                    if (dashPubSubmitLabel) dashPubSubmitLabel.textContent = 'Enviar al Administrador';
+                    if (dashPubSubmitLabel) dashPubSubmitLabel.textContent = 'Enviar a revisión para publicar';
                 }
 
                 const coverSrc = proj.portada_publicacion_url || proj.thumbnailUrl || '';
@@ -2513,7 +2513,7 @@
 
                 dashPubSubmitBtn.disabled = true;
                 const origTxt = dashPubSubmitBtn.innerHTML;
-                dashPubSubmitBtn.innerHTML = `<span class="material-symbols-outlined text-[16px] animate-spin">progress_activity</span><span>${isSuper ? 'Publicando...' : 'Enviando al Administrador...'}</span>`;
+                dashPubSubmitBtn.innerHTML = `<span class="material-symbols-outlined text-[16px] animate-spin">progress_activity</span><span>${isSuper ? 'Publicando película...' : 'Enviando película a revisión...'}</span>`;
 
                 try {
                     const idToken = await user.getIdToken(true);
@@ -2555,7 +2555,7 @@
                         throw new Error(resData.message || `Error del servidor (${res.status})`);
                     }
                     closeDashboardPublishModal();
-                    showToast(resData.message || (isSuper ? '¡Publicado en CineParaCiegos.com!' : '¡Enviado al Administrador para revisión!'), 'success');
+                    showToast(resData.message || (isSuper ? '¡Película publicada en CineParaCiegos!' : '¡Película enviada a revisión correctamente!'), 'success');
                 } catch (err) {
                     console.error('[Dashboard Publish Error]:', err);
                     showToast(err.message || 'No se pudo completar el envío.', 'error');
@@ -2665,7 +2665,7 @@
                     <label class="flex items-start gap-2.5 cursor-pointer">
                         <input id="dash-pub-rights-check" type="checkbox" class="mt-0.5 rounded border-emerald-400/50 text-emerald-500 focus:ring-emerald-500" />
                         <span class="text-[11px] text-zinc-200 leading-relaxed">
-                            <strong>Declaración de autoría y derechos:</strong> Confirmo que soy autor independiente o cuento con los derechos legales de esta película/obra, y la envío primero a revisión del <strong>Editor Administrador</strong> para su posible publicación en <strong>cineparaciegos.com</strong>.
+                            <strong>Declaración de autoría y derechos:</strong> Confirmo que soy autor independiente o cuento con los derechos legales de esta película/obra y solicito su revisión editorial para publicarla en <strong>cineparaciegos.com</strong>.
                         </span>
                     </label>
                 </div>
@@ -2676,7 +2676,7 @@
                     </button>
                     <button type="submit" id="dash-pub-submit-btn" class="px-5 py-2.5 rounded-xl bg-primary hover:bg-primary-hover text-white font-bold text-xs flex items-center gap-1.5 shadow-lg">
                         <span class="material-symbols-outlined text-[16px]">publish</span>
-                        <span id="dash-pub-submit-label">Enviar al Administrador</span>
+                        <span id="dash-pub-submit-label">Enviar a revisión para publicar</span>
                     </button>
                 </div>
             </form>

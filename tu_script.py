@@ -508,6 +508,7 @@ def api_health():
         "detected_relevant_env": inspeccionar_env_redis(),
         "all_env_keys": sorted(list(os.environ.keys())),
         "public_api_url": PUBLIC_API_URL,
+        "firebase_admin_sdk_ready": bool(globals().get("_FIREBASE_ADMIN_HAS_CREDS", False)),
         "versions": {
             "celery": getattr(_cel, "__version__", "unknown"),
             "kombu": getattr(_kom, "__version__", "unknown"),
@@ -2393,58 +2394,170 @@ def serve_video_stream(filename):
 # ==============================================================================
 import firebase_admin
 from firebase_admin import credentials as fb_credentials, auth as fb_auth, firestore as fb_firestore
-from google.oauth2 import id_token as google_id_token
+from google.oauth2 import id_token as google_id_token, service_account as google_service_account
 from google.auth.transport import requests as google_auth_requests
 
 _FIREBASE_ADMIN_HAS_CREDS = False
 _FIREBASE_DB_CLIENT = None
+_FIREBASE_SA_CREDS = None
+_FIREBASE_PRIVILEGED_APP = None
 _GOOGLE_AUTH_REQ = google_auth_requests.Request()
 
-def _inicializar_firebase_admin():
-    """
-    Inicializa Firebase Admin SDK para el proyecto audescai-tech.
-    - Si existe FIREBASE_SERVICE_ACCOUNT_JSON (JSON o Base64), GOOGLE_APPLICATION_CREDENTIALS
-      o /app/catalogo/serviceAccountKey.json, activa escritura directa con privilegios de Admin SDK.
-    - Si no se ha configurado clave privada en el contenedor, inicializa con projectId='audescai-tech'
-      para verificar criptográficamente ID Tokens y opera contra Firestore REST v1 con el Bearer token verificado.
-    """
-    global _FIREBASE_ADMIN_HAS_CREDS, _FIREBASE_DB_CLIENT
-    if firebase_admin._apps:
-        return
+_FIRESTORE_OAUTH_SCOPES = [
+    "https://www.googleapis.com/auth/datastore",
+    "https://www.googleapis.com/auth/cloud-platform",
+]
 
-    raw_sa = (os.environ.get("FIREBASE_SERVICE_ACCOUNT_JSON") or "").strip()
-    gac_path = (os.environ.get("GOOGLE_APPLICATION_CREDENTIALS") or "").strip()
-    vol_sa_path = os.path.join(CATALOGO_DIR, "serviceAccountKey.json")
+class ServiceAccountNotConfiguredError(RuntimeError):
+    """Se lanza cuando una operación privilegiada requiere Firebase Admin SDK / Service Account y no está configurada."""
+    pass
+
+def _parsear_service_account_raw(raw_str):
+    """Convierte JSON crudo, JSON entrecomillado o Base64 de una Service Account en dict válido con saltos de línea normalizados."""
+    if not raw_str:
+        return None
+    s = str(raw_str).strip()
+    if (s.startswith('"') and s.endswith('"')) or (s.startswith("'") and s.endswith("'")):
+        s = s[1:-1].strip()
+    if not s.startswith("{"):
+        s = base64.b64decode(s).decode("utf-8").strip()
+    sa_dict = json.loads(s)
+    if not isinstance(sa_dict, dict) or sa_dict.get("type") != "service_account" or not sa_dict.get("private_key"):
+        raise ValueError("El contenido JSON no corresponde a una Service Account válida de Firebase / Google Cloud.")
+    # Normalizar saltos de línea escapados (muy frecuente al pegar variables de una sola línea en Coolify)
+    if "\\n" in sa_dict["private_key"]:
+        sa_dict["private_key"] = sa_dict["private_key"].replace("\\n", "\n")
+    return sa_dict
+
+def _descubrir_service_account_dict():
+    """
+    Busca las credenciales de la Service Account de Firebase en:
+    1. Variables de entorno (tolerando espacios invisibles en Coolify):
+       FIREBASE_SERVICE_ACCOUNT_JSON, FIREBASE_SERVICE_ACCOUNT, FIREBASE_ADMIN_CREDENTIALS,
+       GOOGLE_APPLICATION_CREDENTIALS_JSON, SERVICE_ACCOUNT_JSON
+    2. Ruta de archivo en GOOGLE_APPLICATION_CREDENTIALS
+    3. Volumen persistente /app/catalogo/serviceAccountKey.json o BASE_DIR/serviceAccountKey.json
+    4. Valkey / Redis (clave config:firebase_service_account_json)
+    """
+    normalized_env = {}
+    for raw_k, raw_v in os.environ.items():
+        clean_k = re.sub(r'[\s\u200b\ufeff\xa0]+', '', raw_k).upper()
+        if raw_v and str(raw_v).strip() and clean_k not in normalized_env:
+            normalized_env[clean_k] = str(raw_v).strip()
+
+    for env_key in (
+        "FIREBASE_SERVICE_ACCOUNT_JSON",
+        "FIREBASE_SERVICE_ACCOUNT",
+        "FIREBASE_ADMIN_CREDENTIALS",
+        "GOOGLE_APPLICATION_CREDENTIALS_JSON",
+        "SERVICE_ACCOUNT_JSON",
+    ):
+        candidate = normalized_env.get(env_key)
+        if candidate:
+            try:
+                return _parsear_service_account_raw(candidate), f"env:{env_key}"
+            except Exception as e_env:
+                print(f"[Firebase Admin Warning] No se pudo parsear {env_key}: {e_env}", flush=True)
+
+    gac_path = normalized_env.get("GOOGLE_APPLICATION_CREDENTIALS") or ""
+    file_candidates = [
+        (gac_path, "env:GOOGLE_APPLICATION_CREDENTIALS"),
+        (os.path.join(CATALOGO_DIR, "serviceAccountKey.json"), "volume:serviceAccountKey.json"),
+        (os.path.join(BASE_DIR, "serviceAccountKey.json"), "local:serviceAccountKey.json"),
+    ]
+    for f_path, label in file_candidates:
+        if f_path and os.path.exists(f_path) and os.path.getsize(f_path) > 50:
+            try:
+                with open(f_path, "r", encoding="utf-8") as f_in:
+                    return _parsear_service_account_raw(f_in.read()), label
+            except Exception as e_f:
+                print(f"[Firebase Admin Warning] Error leyendo {label} ({f_path}): {e_f}", flush=True)
 
     try:
-        if raw_sa:
-            if not raw_sa.startswith("{"):
-                raw_sa = base64.b64decode(raw_sa).decode("utf-8")
-            sa_dict = json.loads(raw_sa)
-            cred = fb_credentials.Certificate(sa_dict)
-            firebase_admin.initialize_app(cred, {"projectId": FIREBASE_PROJECT_ID})
-            _FIREBASE_ADMIN_HAS_CREDS = True
-        elif gac_path and os.path.exists(gac_path):
-            cred = fb_credentials.Certificate(gac_path)
-            firebase_admin.initialize_app(cred, {"projectId": FIREBASE_PROJECT_ID})
-            _FIREBASE_ADMIN_HAS_CREDS = True
-        elif os.path.exists(vol_sa_path):
-            cred = fb_credentials.Certificate(vol_sa_path)
-            firebase_admin.initialize_app(cred, {"projectId": FIREBASE_PROJECT_ID})
-            _FIREBASE_ADMIN_HAS_CREDS = True
-        else:
-            firebase_admin.initialize_app(options={"projectId": FIREBASE_PROJECT_ID})
-            _FIREBASE_ADMIN_HAS_CREDS = False
+        raw_redis = redis_client.get("config:firebase_service_account_json")
+        if raw_redis:
+            return _parsear_service_account_raw(raw_redis.decode("utf-8")), "redis:config:firebase_service_account_json"
+    except Exception as e_rd:
+        print(f"[Firebase Admin Warning] No se pudo consultar Redis para Service Account: {e_rd}", flush=True)
 
-        if _FIREBASE_ADMIN_HAS_CREDS:
-            _FIREBASE_DB_CLIENT = fb_firestore.client()
-            print(f"[Firebase Admin] Inicializado con Service Account para proyecto '{FIREBASE_PROJECT_ID}'.", flush=True)
-        else:
-            print(f"[Firebase Admin] Inicializado en modo verificación JWT + Firestore REST para '{FIREBASE_PROJECT_ID}'.", flush=True)
+    return None, ""
+
+def _inicializar_firebase_admin(force_reload=False):
+    """
+    Inicializa Firebase Admin SDK y las credenciales OAuth2 de la Service Account para audescai-tech.
+    Permite recarga en caliente (force_reload=True) si la Service Account se añade en volumen o Redis.
+    """
+    global _FIREBASE_ADMIN_HAS_CREDS, _FIREBASE_DB_CLIENT, _FIREBASE_SA_CREDS, _FIREBASE_PRIVILEGED_APP
+    if _FIREBASE_ADMIN_HAS_CREDS and _FIREBASE_DB_CLIENT is not None and not force_reload:
+        return True
+
+    sa_dict, sa_source = _descubrir_service_account_dict()
+    try:
+        if sa_dict:
+            project_id_eff = sa_dict.get("project_id") or FIREBASE_PROJECT_ID
+            _FIREBASE_SA_CREDS = google_service_account.Credentials.from_service_account_info(
+                sa_dict,
+                scopes=_FIRESTORE_OAUTH_SCOPES
+            )
+            cred = fb_credentials.Certificate(sa_dict)
+            if not firebase_admin._apps:
+                _FIREBASE_PRIVILEGED_APP = firebase_admin.initialize_app(cred, {"projectId": project_id_eff})
+            else:
+                if "privileged_admin" in firebase_admin._apps:
+                    try:
+                        firebase_admin.delete_app(firebase_admin.get_app("privileged_admin"))
+                    except Exception:
+                        pass
+                _FIREBASE_PRIVILEGED_APP = firebase_admin.initialize_app(
+                    cred,
+                    {"projectId": project_id_eff},
+                    name="privileged_admin"
+                )
+            _FIREBASE_DB_CLIENT = fb_firestore.client(app=_FIREBASE_PRIVILEGED_APP)
+            _FIREBASE_ADMIN_HAS_CREDS = True
+            print(f"[Firebase Admin] Inicializado con Service Account ({sa_source}) para '{project_id_eff}'.", flush=True)
+            return True
+
+        if not firebase_admin._apps:
+            firebase_admin.initialize_app(options={"projectId": FIREBASE_PROJECT_ID})
+        _FIREBASE_ADMIN_HAS_CREDS = False
+        if not force_reload:
+            print(
+                f"[Firebase Admin] Inicializado sin Service Account para '{FIREBASE_PROJECT_ID}'. "
+                "Configura FIREBASE_SERVICE_ACCOUNT_JSON en Coolify para escritura privilegiada en Firestore.",
+                flush=True
+            )
+        return False
     except Exception as e_fb:
         print(f"[Firebase Admin Warning] Error al inicializar firebase_admin: {e_fb}", flush=True)
+        return False
 
 _inicializar_firebase_admin()
+
+def _obtener_service_account_access_token():
+    """Obtiene un Access Token OAuth2 válido de la Service Account para llamadas REST privilegiadas a Firestore."""
+    global _FIREBASE_SA_CREDS
+    if not _FIREBASE_ADMIN_HAS_CREDS or _FIREBASE_SA_CREDS is None:
+        _inicializar_firebase_admin(force_reload=True)
+    if _FIREBASE_SA_CREDS is None:
+        return ""
+    if not _FIREBASE_SA_CREDS.valid or not _FIREBASE_SA_CREDS.token:
+        _FIREBASE_SA_CREDS.refresh(_GOOGLE_AUTH_REQ)
+    return _FIREBASE_SA_CREDS.token or ""
+
+def _asegurar_credenciales_admin_sdk():
+    """Garantiza que Firebase Admin SDK o el token OAuth2 de la Service Account estén activos."""
+    if not _FIREBASE_ADMIN_HAS_CREDS or (_FIREBASE_DB_CLIENT is None and _FIREBASE_SA_CREDS is None):
+        _inicializar_firebase_admin(force_reload=True)
+    if not _FIREBASE_ADMIN_HAS_CREDS:
+        print(
+            "[Firebase Admin CRITICAL] Falta configurar FIREBASE_SERVICE_ACCOUNT_JSON en SERVIDOR_WEB_TECH (Coolify) "
+            "o guardar /app/catalogo/serviceAccountKey.json para escribir en catalogo_peliculas con privilegios de Admin SDK.",
+            flush=True
+        )
+        raise ServiceAccountNotConfiguredError(
+            "El servicio de recepción de películas está terminando de configurarse. Por favor inténtalo de nuevo en unos minutos."
+        )
 
 def verificar_token_firebase_request():
     """
@@ -2535,26 +2648,13 @@ def _firestore_val_to_py(fval):
         return {k: _firestore_val_to_py(v) for k, v in flds.items()}
     return None
 
-def firestore_upsert_doc(doc_path, data_dict, bearer_token=None):
-    """
-    Crea o actualiza parcialmente (merge) un documento en Firestore (audescai-tech).
-    Usa Firebase Admin SDK si tiene Service Account configurada; de lo contrario usa Firestore REST v1 con el Bearer token.
-    """
+def _firestore_rest_patch(doc_path, data_dict, access_or_id_token):
+    """Ejecuta PATCH parcial (merge) contra Firestore REST v1 usando un OAuth2 Access Token o Bearer token."""
     doc_path = doc_path.strip("/")
-    if _FIREBASE_ADMIN_HAS_CREDS and _FIREBASE_DB_CLIENT is not None:
-        sdk_data = {}
-        for k, v in data_dict.items():
-            sdk_data[k] = fb_firestore.SERVER_TIMESTAMP if v == "__SERVER_TIMESTAMP__" else v
-        _FIREBASE_DB_CLIENT.document(doc_path).set(sdk_data, merge=True)
-        return True
-
-    if not bearer_token:
-        raise RuntimeError("Se requiere Service Account en servidor o Bearer token válido para escribir en Firestore.")
-
     url = f"https://firestore.googleapis.com/v1/projects/{FIREBASE_PROJECT_ID}/databases/(default)/documents/{doc_path}"
     params = [("updateMask.fieldPaths", k) for k in data_dict.keys()]
     body = {"fields": {k: _py_to_firestore_val(v) for k, v in data_dict.items()}}
-    headers = {"Authorization": f"Bearer {bearer_token}", "Content-Type": "application/json"}
+    headers = {"Authorization": f"Bearer {access_or_id_token}", "Content-Type": "application/json"}
 
     with httpx.Client(trust_env=False, timeout=20.0) as client:
         resp = client.patch(url, params=params, json=body, headers=headers)
@@ -2562,15 +2662,65 @@ def firestore_upsert_doc(doc_path, data_dict, bearer_token=None):
             raise RuntimeError(f"Firestore REST error ({resp.status_code}) en {doc_path}: {resp.text[:300]}")
     return True
 
+def firestore_admin_upsert_doc(doc_path, data_dict):
+    """
+    Crea o actualiza (merge) un documento en Firestore EXCLUSIVAMENTE con privilegios de servidor:
+    1. Instancia autenticada de Firebase Admin SDK (_FIREBASE_DB_CLIENT).
+    2. Respaldo REST v1 usando un Access Token OAuth2 de la Service Account (NUNCA usa el idToken del usuario/colaborador).
+    """
+    doc_path = doc_path.strip("/")
+    _asegurar_credenciales_admin_sdk()
+
+    if _FIREBASE_DB_CLIENT is not None:
+        try:
+            sdk_data = {}
+            for k, v in data_dict.items():
+                sdk_data[k] = fb_firestore.SERVER_TIMESTAMP if v == "__SERVER_TIMESTAMP__" else v
+            _FIREBASE_DB_CLIENT.document(doc_path).set(sdk_data, merge=True)
+            return True
+        except Exception as e_sdk:
+            print(f"[Firebase Admin SDK Warning] Falló escritura gRPC en {doc_path}, intentando OAuth2 Service Account REST: {e_sdk}", flush=True)
+
+    sa_oauth_token = _obtener_service_account_access_token()
+    if not sa_oauth_token:
+        raise ServiceAccountNotConfiguredError(
+            "El servicio de recepción de películas requiere credenciales de servidor activas."
+        )
+    return _firestore_rest_patch(doc_path, data_dict, sa_oauth_token)
+
+def firestore_upsert_doc(doc_path, data_dict, bearer_token=None):
+    """
+    Crea o actualiza parcialmente (merge) un documento en Firestore (audescai-tech).
+    Prioriza Firebase Admin SDK / OAuth2 de Service Account; si no está configurada, usa bearer_token (solo válido para Superadmin o recursos propios).
+    """
+    doc_path = doc_path.strip("/")
+    if not _FIREBASE_ADMIN_HAS_CREDS:
+        _inicializar_firebase_admin(force_reload=True)
+
+    if _FIREBASE_ADMIN_HAS_CREDS:
+        return firestore_admin_upsert_doc(doc_path, data_dict)
+
+    if not bearer_token:
+        raise RuntimeError("Se requiere Service Account en servidor o Bearer token válido para escribir en Firestore.")
+
+    return _firestore_rest_patch(doc_path, data_dict, bearer_token)
+
 def firestore_get_doc(doc_path, bearer_token=None):
     """Lee un documento de Firestore devolviendo dict Python o None si no existe."""
     doc_path = doc_path.strip("/")
-    if _FIREBASE_ADMIN_HAS_CREDS and _FIREBASE_DB_CLIENT is not None:
-        snap = _FIREBASE_DB_CLIENT.document(doc_path).get()
-        return snap.to_dict() if snap.exists else None
+    if not _FIREBASE_ADMIN_HAS_CREDS:
+        _inicializar_firebase_admin(force_reload=True)
 
+    if _FIREBASE_ADMIN_HAS_CREDS and _FIREBASE_DB_CLIENT is not None:
+        try:
+            snap = _FIREBASE_DB_CLIENT.document(doc_path).get()
+            return snap.to_dict() if snap.exists else None
+        except Exception as e_sdk_get:
+            print(f"[Firebase Admin SDK GET Warning] {doc_path}: {e_sdk_get}", flush=True)
+
+    effective_token = (_obtener_service_account_access_token() if _FIREBASE_ADMIN_HAS_CREDS else "") or bearer_token
     url = f"https://firestore.googleapis.com/v1/projects/{FIREBASE_PROJECT_ID}/databases/(default)/documents/{doc_path}"
-    headers = {"Authorization": f"Bearer {bearer_token}"} if bearer_token else {}
+    headers = {"Authorization": f"Bearer {effective_token}"} if effective_token else {}
     with httpx.Client(trust_env=False, timeout=15.0) as client:
         resp = client.get(url, headers=headers)
         if resp.status_code == 404:
@@ -2584,17 +2734,24 @@ def firestore_get_doc(doc_path, bearer_token=None):
 def firestore_list_collection(collection_path, bearer_token=None):
     """Lista los documentos de una colección o subcolección en Firestore."""
     collection_path = collection_path.strip("/")
-    if _FIREBASE_ADMIN_HAS_CREDS and _FIREBASE_DB_CLIENT is not None:
-        snaps = _FIREBASE_DB_CLIENT.collection(collection_path).stream()
-        out = []
-        for s in snaps:
-            d = s.to_dict() or {}
-            d.setdefault("id", s.id)
-            out.append(d)
-        return out
+    if not _FIREBASE_ADMIN_HAS_CREDS:
+        _inicializar_firebase_admin(force_reload=True)
 
+    if _FIREBASE_ADMIN_HAS_CREDS and _FIREBASE_DB_CLIENT is not None:
+        try:
+            snaps = _FIREBASE_DB_CLIENT.collection(collection_path).stream()
+            out = []
+            for s in snaps:
+                d = s.to_dict() or {}
+                d.setdefault("id", s.id)
+                out.append(d)
+            return out
+        except Exception as e_sdk_ls:
+            print(f"[Firebase Admin SDK LIST Warning] {collection_path}: {e_sdk_ls}", flush=True)
+
+    effective_token = (_obtener_service_account_access_token() if _FIREBASE_ADMIN_HAS_CREDS else "") or bearer_token
     url = f"https://firestore.googleapis.com/v1/projects/{FIREBASE_PROJECT_ID}/databases/(default)/documents/{collection_path}?pageSize=300"
-    headers = {"Authorization": f"Bearer {bearer_token}"} if bearer_token else {}
+    headers = {"Authorization": f"Bearer {effective_token}"} if effective_token else {}
     with httpx.Client(trust_env=False, timeout=20.0) as client:
         resp = client.get(url, headers=headers)
         if resp.status_code == 404:
@@ -2613,18 +2770,90 @@ def firestore_list_collection(collection_path, bearer_token=None):
 def firestore_delete_doc(doc_path, bearer_token=None):
     """Elimina un documento en Firestore."""
     doc_path = doc_path.strip("/")
+    if not _FIREBASE_ADMIN_HAS_CREDS:
+        _inicializar_firebase_admin(force_reload=True)
+
     if _FIREBASE_ADMIN_HAS_CREDS and _FIREBASE_DB_CLIENT is not None:
-        _FIREBASE_DB_CLIENT.document(doc_path).delete()
-        return True
-    if not bearer_token:
+        try:
+            _FIREBASE_DB_CLIENT.document(doc_path).delete()
+            return True
+        except Exception as e_sdk_del:
+            print(f"[Firebase Admin SDK DELETE Warning] {doc_path}: {e_sdk_del}", flush=True)
+
+    effective_token = (_obtener_service_account_access_token() if _FIREBASE_ADMIN_HAS_CREDS else "") or bearer_token
+    if not effective_token:
         raise RuntimeError("Se requiere Service Account o Bearer token válido para eliminar en Firestore.")
     url = f"https://firestore.googleapis.com/v1/projects/{FIREBASE_PROJECT_ID}/databases/(default)/documents/{doc_path}"
-    headers = {"Authorization": f"Bearer {bearer_token}"}
+    headers = {"Authorization": f"Bearer {effective_token}"}
     with httpx.Client(trust_env=False, timeout=15.0) as client:
         resp = client.delete(url, headers=headers)
         if resp.status_code not in (200, 204, 404):
             raise RuntimeError(f"Firestore DELETE error ({resp.status_code}) en {doc_path}: {resp.text[:250]}")
     return True
+
+@app.route('/api/admin/firebase-service-account', methods=['GET', 'POST', 'OPTIONS'])
+def api_admin_firebase_service_account():
+    """
+    Permite al Administrador verificar el estado o cargar la Service Account JSON de Firebase
+    persistida en el servidor y en Redis para activar Firebase Admin SDK en caliente sin redeploy.
+    """
+    if request.method == 'OPTIONS':
+        resp = Response()
+        resp.headers['Access-Control-Allow-Origin'] = '*'
+        resp.headers['Access-Control-Allow-Methods'] = 'GET, POST, OPTIONS'
+        resp.headers['Access-Control-Allow-Headers'] = '*'
+        return resp
+
+    try:
+        auth_info = verificar_token_firebase_request()
+        if auth_info["email"] != ADMIN_EMAIL:
+            return jsonify({"status": "error", "message": "No tienes permisos para realizar esta acción."}), 403
+
+        if request.method == 'GET':
+            _inicializar_firebase_admin(force_reload=False)
+            return jsonify({
+                "status": "success",
+                "configured": bool(_FIREBASE_ADMIN_HAS_CREDS),
+                "project_id": FIREBASE_PROJECT_ID
+            }), 200
+
+        raw_input = ""
+        if request.files and request.files.get("file"):
+            raw_input = request.files["file"].read().decode("utf-8")
+        elif request.is_json and isinstance(request.json, dict):
+            val = request.json.get("service_account_json") or request.json
+            raw_input = json.dumps(val) if isinstance(val, dict) else str(val)
+        elif request.form and request.form.get("service_account_json"):
+            raw_input = request.form.get("service_account_json")
+
+        sa_dict = _parsear_service_account_raw(raw_input)
+        clean_json = json.dumps(sa_dict, ensure_ascii=False)
+
+        # Persistir en volumen y en Valkey/Redis para persistencia entre redeploys y contenedores
+        sa_vol_path = os.path.join(CATALOGO_DIR, "serviceAccountKey.json")
+        os.makedirs(CATALOGO_DIR, exist_ok=True)
+        with open(sa_vol_path, "w", encoding="utf-8") as f_sa:
+            f_sa.write(clean_json)
+        try:
+            os.chmod(sa_vol_path, 0o600)
+        except Exception:
+            pass
+        try:
+            redis_client.set("config:firebase_service_account_json", clean_json)
+        except Exception as e_rd:
+            print(f"[Firebase Admin] Aviso guardando Service Account en Redis: {e_rd}", flush=True)
+
+        ok = _inicializar_firebase_admin(force_reload=True)
+        return jsonify({
+            "status": "success" if ok else "error",
+            "configured": bool(ok),
+            "client_email": sa_dict.get("client_email", ""),
+            "message": "Credenciales de servidor activadas correctamente." if ok else "No se pudo inicializar la credencial."
+        }), (200 if ok else 500)
+    except PermissionError as pe:
+        return jsonify({"status": "error", "message": str(pe)}), 401
+    except Exception as e:
+        return jsonify({"status": "error", "message": f"Credencial no válida: {str(e)}"}), 400
 
 def _sanitizar_project_id(project_id):
     clean = re.sub(r'[^a-zA-Z0-9_\-]', '', str(project_id or ''))
@@ -2959,8 +3188,8 @@ def optimizar_portada_a_webp(dest_webp_path, raw_bytes=None, image_str=None, fal
                     pass
 
     if not img_bytes:
-        # Generar portada elegante oscura por defecto si no hubo imagen ni fotograma
-        im = Image.new("RGB", (1280, 720), color=(18, 19, 24))
+        # Generar póster vertical elegante oscuro por defecto si no hubo imagen ni fotograma
+        im = Image.new("RGB", (800, 1200), color=(14, 14, 18))
     else:
         im = Image.open(io.BytesIO(img_bytes))
         try:
@@ -3118,14 +3347,14 @@ def api_solicitar_publicacion(project_id):
         if not auth_info["email_verified"] and not is_super:
             return jsonify({
                 "status": "error",
-                "message": "Debes verificar tu correo electrónico antes de enviar una obra al Administrador."
+                "message": "Debes verificar tu correo electrónico antes de enviar tu película a revisión."
             }), 403
 
         rol_caller = obtener_rol_efectivo_usuario(caller_uid, caller_email, bearer_token=auth_info["raw_token"])
         if not is_super and rol_caller != "colaborador":
             return jsonify({
                 "status": "error",
-                "message": "Acceso restringido: solo los usuarios con categoría COLABORADOR autorizados por el Administrador pueden enviar obras para cineparaciegos.com."
+                "message": "Solo los colaboradores autorizados pueden enviar películas a revisión para el catálogo."
             }), 403
 
         portada_bytes = None
@@ -3184,7 +3413,13 @@ def api_solicitar_publicacion(project_id):
                 "message": "Debes confirmar que eres autor independiente o cuentas con los derechos de la obra para enviarla a revisión."
             }), 400
 
-        # Determinar el dueño del proyecto (el Colaborador, o owner_uid si lo edita el Superadmin)
+        # Validar estrictamente que el Colaborador sea el dueño del proyecto <project_id>
+        if not is_super and owner_uid_param and owner_uid_param != caller_uid:
+            return jsonify({
+                "status": "error",
+                "message": "No tienes permiso para enviar a revisión un proyecto de otra cuenta."
+            }), 403
+
         target_uid = (owner_uid_param if (is_super and owner_uid_param) else caller_uid)
         target_email = caller_email
         if target_uid != caller_uid:
@@ -3199,7 +3434,14 @@ def api_solicitar_publicacion(project_id):
         proj_doc_path = f"usuarios/{target_uid}/proyectos/{safe_pid}"
         existing_proj = firestore_get_doc(proj_doc_path, bearer_token=auth_info["raw_token"])
         if not existing_proj:
-            return jsonify({"status": "error", "message": "Proyecto no encontrado."}), 404
+            return jsonify({"status": "error", "message": "El proyecto indicado no existe o no pertenece a tu cuenta."}), 404
+
+        proj_owner_field = str(existing_proj.get("uid") or existing_proj.get("owner_uid") or "").strip()
+        if not is_super and proj_owner_field and proj_owner_field != caller_uid:
+            return jsonify({
+                "status": "error",
+                "message": "No tienes permiso para enviar a revisión un proyecto que no te pertenece."
+            }), 403
 
         if not video_url:
             video_url = str(existing_proj.get("video_url") or "").strip()
@@ -3303,25 +3545,23 @@ def api_solicitar_publicacion(project_id):
         }
         _guardar_meta_catalogo(safe_pid, meta_snapshot)
 
-        # 1. Guardar formulario persistente en el proyecto del colaborador
-        firestore_upsert_doc(
-            proj_doc_path,
-            {
-                "estado_publicacion": "en_revision",
-                "titulo_publicacion": titulo,
-                "sinopsis_publicacion": sinopsis,
-                "genero_publicacion": genero,
-                "duracion_publicacion": str(duracion),
-                "duracion_segundos": duracion_seg,
-                "portada_publicacion_url": portada_url_directa or portada_preview_url,
-                "audio_publicacion_url": custom_audio_public_url,
-                "acepta_derechos_autor": True,
-                "fecha_solicitud_publicacion": "__SERVER_TIMESTAMP__"
-            },
-            bearer_token=auth_info["raw_token"]
-        )
+        # 1. Actualizar estado_publicacion='en_revision' y formulario en el proyecto del colaborador usando Firebase Admin SDK / Service Account OAuth2
+        proyecto_revision_fields = {
+            "estado_publicacion": "en_revision",
+            "titulo_publicacion": titulo,
+            "sinopsis_publicacion": sinopsis,
+            "genero_publicacion": genero,
+            "duracion_publicacion": str(duracion),
+            "duracion_segundos": duracion_seg,
+            "portada_publicacion_url": portada_url_directa or portada_preview_url,
+            "audio_publicacion_url": custom_audio_public_url,
+            "acepta_derechos_autor": True,
+            "fecha_solicitud_publicacion": "__SERVER_TIMESTAMP__"
+        }
+        firestore_admin_upsert_doc(proj_doc_path, proyecto_revision_fields)
 
-        # 2. Registrar/actualizar en catalogo_peliculas/{project_id} para el Panel y Dashboard del Administrador
+        # 2. Crear o actualizar catalogo_peliculas/{project_id} EXCLUSIVAMENTE con Firebase Admin SDK / Service Account OAuth2
+        #    (NUNCA se usa el idToken del Colaborador para escribir en catalogo_peliculas)
         catalogo_doc = {
             "proyecto_id": safe_pid,
             "publicada": False,
@@ -3333,6 +3573,7 @@ def api_solicitar_publicacion(project_id):
             "genero": genero,
             "duracion": str(duracion),
             "duracion_segundos": duracion_seg,
+            "anio": datetime.now(timezone.utc).year,
             "bloques_count": len([b for b in (bloques or []) if str(b.get("text") or "").strip()]),
             "ad_volume": ad_volume,
             "video_source_url": video_url,
@@ -3343,15 +3584,11 @@ def api_solicitar_publicacion(project_id):
             "fecha_solicitud": "__SERVER_TIMESTAMP__",
             "updatedAt": "__SERVER_TIMESTAMP__"
         }
-        firestore_upsert_doc(
-            f"catalogo_peliculas/{safe_pid}",
-            catalogo_doc,
-            bearer_token=auth_info["raw_token"]
-        )
+        firestore_admin_upsert_doc(f"catalogo_peliculas/{safe_pid}", catalogo_doc)
 
         return jsonify({
             "status": "success",
-            "message": "Obra enviada al Administrador para revisión de publicación en CineParaCiegos.com.",
+            "message": "Película enviada a revisión correctamente. Te avisaremos en cuanto sea publicada en CineParaCiegos.",
             "proyecto_id": safe_pid,
             "estado_publicacion": "en_revision",
             "duracion": duracion,
@@ -3361,9 +3598,11 @@ def api_solicitar_publicacion(project_id):
 
     except PermissionError as pe:
         return jsonify({"status": "error", "message": str(pe)}), 401
+    except ServiceAccountNotConfiguredError as sa_err:
+        return jsonify({"status": "error", "message": str(sa_err)}), 503
     except Exception as e:
         traceback.print_exc()
-        return jsonify({"status": "error", "message": f"Error al solicitar publicación: {str(e)}"}), 500
+        return jsonify({"status": "error", "message": "No se pudo enviar la película a revisión en este momento. Inténtalo de nuevo."}), 500
 
 
 def _resolver_insumos_proyecto_catalogo(safe_pid, admin_token, override_uid_creador=""):
@@ -3439,7 +3678,7 @@ def api_admin_generar_preview_catalogo(project_id):
     try:
         auth_info = verificar_token_firebase_request()
         if auth_info["email"] != ADMIN_EMAIL:
-            return jsonify({"status": "error", "message": "Acceso exclusivo para el Superadministrador."}), 403
+            return jsonify({"status": "error", "message": "No tienes permisos para realizar esta acción."}), 403
 
         safe_pid = _sanitizar_project_id(project_id)
         preview_mp3_name = f"{safe_pid}_preview.mp3"
@@ -3488,7 +3727,7 @@ def api_admin_aprobar_catalogo(project_id):
         if auth_info["email"] != ADMIN_EMAIL:
             return jsonify({
                 "status": "error",
-                "message": f"Acceso denegado: solo el Superadministrador ({ADMIN_EMAIL}) puede publicar en CineParaCiegos.com."
+                "message": "No tienes permisos para publicar directamente en el catálogo."
             }), 403
 
         safe_pid = _sanitizar_project_id(project_id)
@@ -3671,6 +3910,7 @@ def api_admin_aprobar_catalogo(project_id):
             "genero": genero,
             "duracion": duracion,
             "duracion_segundos": duracion_seg_real,
+            "anio": datetime.now(timezone.utc).year,
             "audio_url": audio_url_final,
             "video_url": video_url_final,
             "portada_url": portada_url,
@@ -3728,14 +3968,14 @@ def api_admin_aprobar_catalogo(project_id):
         })
         _guardar_meta_catalogo(safe_pid, meta)
 
-        fmt_label = "Video MP4 Audiodescrito" if tipo_medio == "video" else "Audio MP3 Ligero"
         return jsonify({
             "status": "success",
-            "message": f"'{titulo}' publicada exitosamente en CineParaCiegos.com ({fmt_label} · {duracion}).",
+            "message": f"'{titulo}' se publicó correctamente en CineParaCiegos ({duracion}).",
             "proyecto_id": safe_pid,
             "tipo_medio": tipo_medio,
             "duracion": duracion,
             "duracion_segundos": duracion_seg_real,
+            "anio": datetime.now(timezone.utc).year,
             "audio_url": audio_url_final,
             "video_url": video_url_final,
             "portada_url": portada_url
@@ -3765,7 +4005,7 @@ def api_admin_quitar_catalogo(project_id):
     try:
         auth_info = verificar_token_firebase_request()
         if auth_info["email"] != ADMIN_EMAIL:
-            return jsonify({"status": "error", "message": "Acceso exclusivo para el Superadministrador."}), 403
+            return jsonify({"status": "error", "message": "No tienes permisos para realizar esta acción."}), 403
 
         safe_pid = _sanitizar_project_id(project_id)
         body = (request.json if request.is_json else {}) or {}
@@ -3848,7 +4088,7 @@ def api_admin_rechazar_catalogo(project_id):
     try:
         auth_info = verificar_token_firebase_request()
         if auth_info["email"] != ADMIN_EMAIL:
-            return jsonify({"status": "error", "message": "Acceso exclusivo para el Superadministrador."}), 403
+            return jsonify({"status": "error", "message": "No tienes permisos para realizar esta acción."}), 403
 
         safe_pid = _sanitizar_project_id(project_id)
         body = (request.json if request.is_json else {}) or {}
@@ -3925,7 +4165,7 @@ def api_admin_upload_directo_chunk():
     try:
         auth_info = verificar_token_firebase_request()
         if auth_info["email"] != ADMIN_EMAIL:
-            return jsonify({"status": "error", "message": "Subida directa reservada exclusivamente al Superadministrador."}), 403
+            return jsonify({"status": "error", "message": "No tienes permisos para subir archivos directamente al catálogo."}), 403
 
         file_obj = request.files.get("file")
         if not file_obj:
@@ -4057,7 +4297,7 @@ def api_admin_upload_directo_chunk():
         return jsonify({"status": "error", "message": str(pe)}), 401
     except Exception as e:
         traceback.print_exc()
-        return jsonify({"status": "error", "message": f"Error subiendo archivo al catálogo VPS: {str(e)}"}), 500
+        return jsonify({"status": "error", "message": "No se pudo procesar el archivo multimedia. Inténtalo nuevamente."}), 500
 
 
 @app.route('/api/catalogo/media/<path:filename>', methods=['GET', 'HEAD', 'OPTIONS'])

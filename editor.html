@@ -1184,7 +1184,7 @@
                     <label class="flex items-start gap-2.5 cursor-pointer">
                         <input id="publish-rights-checkbox" type="checkbox" class="mt-0.5 rounded border-emerald-400/50 text-emerald-500 focus:ring-emerald-500" />
                         <span class="text-[11px] text-zinc-200 leading-relaxed">
-                            <strong>Declaración de autoría y derechos:</strong> Confirmo que soy autor independiente o cuento con los derechos legales de esta obra y la envío a revisión del <strong>Editor Administrador</strong> para su publicación en <strong>cineparaciegos.com</strong>.
+                            <strong>Declaración de autoría y derechos:</strong> Confirmo que soy autor independiente o cuento con los derechos legales de esta obra y solicito su revisión editorial para publicarla en <strong>cineparaciegos.com</strong>.
                         </span>
                     </label>
                 </div>
@@ -1197,7 +1197,7 @@
                     <button type="submit" id="submit-publish-review-btn"
                         class="px-5 py-2.5 rounded-xl bg-primary hover:bg-primary/90 text-on-primary text-xs font-bold transition-all flex items-center gap-1.5 shadow-lg">
                         <span class="material-symbols-outlined text-[16px]">publish</span>
-                        <span id="submit-publish-btn-text">Enviar al Administrador</span>
+                        <span id="submit-publish-btn-text">Enviar a revisión para publicar</span>
                     </button>
                 </div>
             </form>
@@ -1291,7 +1291,7 @@
                         menuPubBtnEl.classList.toggle('hidden', !canPublishCatalog);
                     }
                     if (menuPubLblEl) {
-                        menuPubLblEl.textContent = isSuperAdmin ? 'Publicar en CineParaCiegos.com' : 'Enviar al Administrador';
+                        menuPubLblEl.textContent = isSuperAdmin ? 'Publicar en CineParaCiegos.com' : 'Enviar a revisión';
                     }
 
                     // Si el Superadmin abrió el proyecto de un Colaborador, mostrar etiqueta informativa en cabecera
@@ -3826,7 +3826,7 @@
                     publishBtnIcon.textContent = isSuper ? 'fact_check' : 'hourglass_top';
                     openPublishBtn.className = 'hidden sm:flex px-3.5 py-1.5 rounded-md bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-300 font-semibold text-xs sm:text-sm transition-colors items-center gap-1.5 shadow-sm';
                 } else {
-                    publishBtnLabel.textContent = isSuper ? 'Publicar en CineParaCiegos' : 'Enviar al Administrador';
+                    publishBtnLabel.textContent = isSuper ? 'Publicar en CineParaCiegos' : 'Enviar a revisión';
                     publishBtnIcon.textContent = 'publish';
                     openPublishBtn.className = 'hidden sm:flex px-3.5 py-1.5 rounded-md bg-primary/15 hover:bg-primary/25 border border-primary/40 text-primary font-semibold text-xs sm:text-sm transition-colors items-center gap-1.5 shadow-sm';
                 }
@@ -3902,7 +3902,7 @@
                     }
                     if (audioFileInp) audioFileInp.accept = '.mp3,.wav,audio/mpeg,audio/wav';
                     if (audioLabelEl) audioLabelEl.textContent = 'Audio Audiodescrito (.MP3 .wav) *';
-                    if (submitTxt) submitTxt.textContent = 'Enviar al Administrador';
+                    if (submitTxt) submitTxt.textContent = 'Enviar a revisión para publicar';
                 }
 
                 const coverCandidate = meta.portada_publicacion_url || meta.thumbnailUrl || '';
@@ -3915,8 +3915,8 @@
                 if (publishStatusBanner && publishStatusText) {
                     if (meta.estado_publicacion === 'en_revision') {
                         publishStatusText.textContent = isSuper
-                            ? 'Obra enviada por Colaborador lista para publicar en CineParaCiegos.com.'
-                            : 'Este proyecto ya está en revisión por el Administrador. Puedes actualizar su formulario si lo deseas.';
+                            ? 'Película lista para publicar en CineParaCiegos.com.'
+                            : 'Esta película ya se encuentra en revisión. Puedes actualizar sus datos si lo deseas.';
                         publishStatusBanner.classList.remove('hidden');
                     } else if (meta.estado_publicacion === 'publicada') {
                         publishStatusText.textContent = 'Esta obra ya se encuentra publicada en CineParaCiegos.com.';
@@ -3995,7 +3995,7 @@
 
                 submitPublishBtn.disabled = true;
                 const origBtnHtml = submitPublishBtn.innerHTML;
-                submitPublishBtn.innerHTML = `<span class="material-symbols-outlined text-[16px] animate-spin">progress_activity</span><span>${isSuper ? 'Publicando...' : 'Enviando...'}</span>`;
+                submitPublishBtn.innerHTML = `<span class="material-symbols-outlined text-[16px] animate-spin">progress_activity</span><span>${isSuper ? 'Publicando película...' : 'Enviando película a revisión...'}</span>`;
 
                 try {
                     await persistData();
@@ -4064,7 +4064,7 @@
                     };
                     window._syncPublishButtonUI(nextEst);
                     closePublishReviewModal();
-                    showToast(resData.message || (isSuper ? '¡Publicado en CineParaCiegos.com!' : '¡Enviado al Administrador para revisión!'), 'success');
+                    showToast(resData.message || (isSuper ? '¡Película publicada en CineParaCiegos!' : '¡Película enviada a revisión correctamente!'), 'success');
                 } catch (err) {
                     console.error('[Publicación Error]:', err);
                     showToast(err.message || 'No se pudo procesar la publicación.', 'error');

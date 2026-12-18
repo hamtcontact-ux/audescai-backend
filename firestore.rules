@@ -30,29 +30,12 @@ service cloud.firestore {
       allow read, write: if isSuperAdmin();
     }
 
-    // Catálogo público de películas audiodescritas (Audio MP3 o Video MP4 + portada WebP en /app/catalogo)
-    // Lectura pública únicamente si publicada == true; el Superadmin lee todas (incluyendo en_revision/retirada).
-    // Publicar/aprobar/quitar/eliminar es EXCLUSIVO del Superadmin (o Firebase Admin SDK).
-    // SOLO los usuarios con categoría 'colaborador' (con correo verificado) pueden enviar sus proyectos a revisión del Administrador.
+    // Catálogo público de películas audiodescritas
+    // Lectura pública únicamente si publicada == true; el Superadmin lee todas y el creador puede consultar su envío.
+    // Escritura directa desde cliente exclusiva del Superadmin (los envíos de colaboradores los escribe el backend con Firebase Admin SDK).
     match /catalogo_peliculas/{projectId} {
       allow read: if resource.data.publicada == true || isSuperAdmin() || (isAuthenticated() && resource.data.uid_creador == request.auth.uid);
-      allow create: if isSuperAdmin() || (
-        isEmailVerified() &&
-        isColaborador() &&
-        request.resource.data.uid_creador == request.auth.uid &&
-        request.resource.data.publicada == false &&
-        request.resource.data.estado == "en_revision"
-      );
-      allow update: if isSuperAdmin() || (
-        isEmailVerified() &&
-        isColaborador() &&
-        resource.data.uid_creador == request.auth.uid &&
-        resource.data.publicada == false &&
-        request.resource.data.uid_creador == request.auth.uid &&
-        request.resource.data.publicada == false &&
-        request.resource.data.estado == "en_revision"
-      );
-      allow delete: if isSuperAdmin();
+      allow write: if isSuperAdmin();
     }
 
     match /usuarios/{uid} {
