@@ -19,8 +19,8 @@ RUN pip install --no-cache-dir --upgrade pip && \
 # Copiar el script del backend
 COPY tu_script.py .
 
-# Crear el directorio temporal y el punto de montaje persistente del catálogo
-RUN mkdir -p TEMP_PROCESAMIENTO /app/catalogo
+# Crear el directorio temporal y el punto de montaje persistente del catálogo (videos de trabajo + catálogo público)
+RUN mkdir -p TEMP_PROCESAMIENTO /app/catalogo /app/catalogo/videos
 
 EXPOSE 5000
 

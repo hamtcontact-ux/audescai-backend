@@ -35,7 +35,9 @@ CATALOGO_DIR = os.environ.get(
     "CATALOGO_DIR",
     "/app/catalogo" if os.name != "nt" else os.path.join(BASE_DIR, "catalogo")
 )
+CATALOGO_VIDEOS_DIR = os.path.join(CATALOGO_DIR, "videos")
 os.makedirs(CATALOGO_DIR, exist_ok=True)
+os.makedirs(CATALOGO_VIDEOS_DIR, exist_ok=True)
 FIREBASE_PROJECT_ID = os.environ.get("FIREBASE_PROJECT_ID", "audescai-tech").strip()
 
 # Carga de variables de entorno desde archivo .env local
@@ -520,15 +522,17 @@ def encode_image(image_path):
 # Función para descargar un archivo de internet con User-Agent y soporte de streaming
 def descargar_video(url, dest_path):
     print(f"[Info] Descargando video desde {url} hacia {dest_path}")
-    # OPTIMIZACIÓN LOCAL: Si el video ya está en TEMP_DIR (subido directamente vía /api/upload-video), reutilizarlo inmediatamente
-    if "/videos/" in url:
-        local_filename = url.split("/videos/")[-1].split("?")[0]
-        local_candidate = os.path.join(TEMP_DIR, local_filename)
-        if os.path.exists(local_candidate):
-            if os.path.abspath(local_candidate) != os.path.abspath(dest_path):
-                shutil.copy2(local_candidate, dest_path)
-            print(f"[Info] Video obtenido directamente de almacenamiento local ({os.path.getsize(dest_path)} bytes).")
-            return
+    # OPTIMIZACIÓN LOCAL VPS (/app/catalogo/videos, /app/catalogo o TEMP_DIR): reutilizar sin tráfico de red
+    if "/videos/" in url or "/api/catalogo/media/" in url:
+        marker = "/videos/" if "/videos/" in url else "/api/catalogo/media/"
+        local_filename = os.path.basename(url.split(marker)[-1].split("?")[0])
+        for candidate_dir in (CATALOGO_VIDEOS_DIR, CATALOGO_DIR, TEMP_DIR):
+            local_candidate = os.path.join(candidate_dir, local_filename)
+            if os.path.exists(local_candidate) and os.path.getsize(local_candidate) > 0:
+                if os.path.abspath(local_candidate) != os.path.abspath(dest_path):
+                    shutil.copy2(local_candidate, dest_path)
+                print(f"[Info] Archivo obtenido directamente de almacenamiento local {candidate_dir} ({os.path.getsize(dest_path)} bytes).")
+                return
 
     req = urllib.request.Request(
         url,
@@ -995,7 +999,7 @@ def procesar_video_task(video_url, api_key, proyecto_id, *args, **kwargs):
                 duracion_minutos = round(duracion_segundos / 60.0, 2)
                 tokens_estimados = int(duracion_minutos * (DEFAULT_VISION_TOKENS_PER_MIN + DEFAULT_TEXT_TOKENS_PER_MIN))
 
-        # El plan Pro necesita una API key asignada por el administrador
+        # El plan Pro necesita una API key asignada por el administrador (Colaborador usa pool del servidor o OpenAI sin bloqueo)
         if role == "premium" and not api_key:
             err_msg = "Tu plan Pro aún no tiene una API key asignada por el administrador."
             guardar_fase1_status(proyecto_id, "error", err_msg)
@@ -1005,12 +1009,13 @@ def procesar_video_task(video_url, api_key, proyecto_id, *args, **kwargs):
         recargar_claves_desde_redis()
         http_client = httpx.Client(trust_env=False, timeout=60.0)
 
-        # 3. Preparación del Cliente de IA (Pool con Rotación y Failover para Free, Key dedicada para Pro)
+        # 3. Preparación del Cliente de IA (Pool con Rotación y Failover para Free y Colaborador sin key dedicada; Key dedicada para Pro/Admin)
         free_keys_pool = []
         active_free_keys = []
         current_free_key_idx = 0
+        use_pool_for_task = (role == "free") or (role in ("colaborador", "admin") and (not api_key or not str(api_key).startswith("sk-")) and not OPENAI_API_KEY) or (role == "colaborador" and (not api_key or not str(api_key).startswith("sk-")))
 
-        if role == "free":
+        if use_pool_for_task:
             free_keys_pool = obtener_pool_claves_gratuitas()
             # Ordenar claves: si el usuario tiene una clave asignada específica, ponerla de primera si está activa
             active_free_keys = [k for k in free_keys_pool if k.get("status") == "active"]
@@ -1030,7 +1035,7 @@ def procesar_video_task(video_url, api_key, proyecto_id, *args, **kwargs):
                 guardar_fase1_status(proyecto_id, "error", err_msg)
                 return {"status": "error", "message": err_msg}
 
-        # 4. Detección de silencios Silero VAD (con filtro estricto de seguridad para Plan Free, ej. primeros 900s = 15 min)
+        # 4. Detección de silencios Silero VAD (con filtro estricto de seguridad SOLO para Plan Free; Colaborador no tiene recorte)
         huecos = obtener_huecos_silencio(video_path)
         if role == "free":
             limite_seg = max_free_duration_sec if (max_free_duration_sec and max_free_duration_sec > 0) else (PLAN_FREE_MINUTES * 60.0)
@@ -1050,7 +1055,7 @@ def procesar_video_task(video_url, api_key, proyecto_id, *args, **kwargs):
             texto = ""
             tokens_escena = 0
 
-            if role == "free":
+            if use_pool_for_task:
                 # Intentar procesar la escena usando el pool de claves con failover automático
                 scene_success = False
                 while not scene_success and current_free_key_idx < len(active_free_keys):
@@ -1195,7 +1200,7 @@ def procesar_video_task(video_url, api_key, proyecto_id, *args, **kwargs):
         nuevo_tokens_used = cur_tokens_used + tokens_reales_acumulados
         nuevo_minutes_used = round(cur_minutes_used + duracion_minutos, 2)
 
-        if role == "free" and free_keys_pool:
+        if use_pool_for_task and free_keys_pool:
             guardar_pool_claves_gratuitas(free_keys_pool)
 
         if uid:
@@ -1320,9 +1325,10 @@ def api_admin_update_user():
         return jsonify({"status": "error", "message": str(pe)}), 403
 
     effective_role = "admin" if target_email.lower() == ADMIN_EMAIL else new_role
+    previous_role = data.get("previous_role")
     if tokens_total is not None:
         effective_total = int(tokens_total)
-    elif effective_role == "admin":
+    elif effective_role in ("admin", "colaborador"):
         effective_total = 999999999
     elif effective_role == "premium":
         effective_total = PLAN_PRO_TOKENS
@@ -1330,17 +1336,22 @@ def api_admin_update_user():
         effective_total = PLAN_FREE_TOKENS
 
     raw_min_total = float(minutes_total) if minutes_total is not None else (
-        999999.0 if effective_role == "admin" else (180.0 if effective_role == "premium" else PLAN_FREE_MINUTES)
+        999999.0 if effective_role in ("admin", "colaborador") else (180.0 if effective_role == "premium" else PLAN_FREE_MINUTES)
     )
-    effective_min_total = 999999.0 if effective_role == "admin" else max(5.0, raw_min_total)
+    effective_min_total = 999999.0 if effective_role in ("admin", "colaborador") else max(5.0, raw_min_total)
 
     try:
         raw_u = redis_client.get(f"user_data:{uid}")
         u_data = json.loads(raw_u.decode('utf-8')) if raw_u else {}
+        if effective_role == "colaborador" and not previous_role:
+            prev_cand = u_data.get("role")
+            if prev_cand and prev_cand not in ("colaborador", "admin"):
+                previous_role = prev_cand
         u_data.update({
             "uid": uid,
             "email": target_email,
             "role": effective_role,
+            "previous_role": previous_role if previous_role else u_data.get("previous_role", "free"),
             "tokens_total": effective_total,
             "minutes_total": effective_min_total,
             "assigned_free_key_name": assigned_free_key_name if assigned_free_key_name is not None else u_data.get("assigned_free_key_name", ""),
@@ -1686,6 +1697,23 @@ def obtener_api_key_servidor(uid, role):
                 pass
         return ""
 
+    if role == "colaborador":
+        if uid:
+            try:
+                raw_u = redis_client.get(f"user_data:{uid}")
+                if raw_u:
+                    u_data = json.loads(raw_u.decode("utf-8"))
+                    key = (u_data.get("api_key") or "").strip()
+                    if key:
+                        return key
+            except Exception:
+                pass
+        if OPENAI_API_KEY:
+            return OPENAI_API_KEY
+        if OPENROUTER_API_KEY:
+            return OPENROUTER_API_KEY
+        return ""
+
     # Rol Pro (premium)
     if uid:
         try:
@@ -1754,11 +1782,20 @@ def api_fase1():
             return jsonify({"status": "error", "message": msg}), 400
 
         if role == "admin" and not api_key:
-            msg = "El servidor no tiene configurada la OPENAI_API_KEY. Como Superadmin, puedes ingresarla directamente desde el Panel de Administrador (sección Configuración de IA)."
-            guardar_fase1_status(proyecto_id, "error", msg)
-            return jsonify({"status": "error", "message": msg}), 400
+            free_pool_chk = [k for k in obtener_pool_claves_gratuitas() if k.get("status") == "active"]
+            if free_pool_chk:
+                api_key = "admin_pool"
+            else:
+                msg = "El servidor no tiene configurada la OPENAI_API_KEY ni claves en el pool. Como Superadmin, puedes ingresarla desde el Panel de Administrador (Configuración IA)."
+                guardar_fase1_status(proyecto_id, "error", msg)
+                return jsonify({"status": "error", "message": msg}), 400
 
-        if role == "free":
+        if role == "colaborador":
+            if not api_key:
+                api_key = "colaborador_pool"
+            cur_min_u = minutes_used
+            cur_min_t = 999999.0
+        elif role == "free":
             if not api_key:
                 api_key = "free_user"
             # Verificar si ya alcanzó su límite de minutos
@@ -2250,10 +2287,10 @@ def api_upload_video():
         if not ext.startswith('.'):
             ext = '.' + ext
 
-        os.makedirs(TEMP_DIR, exist_ok=True)
-        part_file = os.path.join(TEMP_DIR, f"{upload_id}.part")
+        os.makedirs(CATALOGO_VIDEOS_DIR, exist_ok=True)
+        part_file = os.path.join(CATALOGO_VIDEOS_DIR, f"{upload_id}.part")
         final_filename = f"{upload_id}{ext}"
-        final_file = os.path.join(TEMP_DIR, final_filename)
+        final_file = os.path.join(CATALOGO_VIDEOS_DIR, final_filename)
 
         # Si es el primer fragmento, crear/truncar archivo temporal; si es subsiguiente, agregar (append)
         mode = "wb" if chunk_index == 0 else "ab"
@@ -2339,7 +2376,12 @@ def serve_video_stream(filename):
         return resp
 
     safe_name = os.path.basename(filename)
-    resp = send_from_directory(TEMP_DIR, safe_name, conditional=True)
+    source_dir = TEMP_DIR
+    for candidate_dir in (CATALOGO_VIDEOS_DIR, CATALOGO_DIR, TEMP_DIR):
+        if os.path.exists(os.path.join(candidate_dir, safe_name)):
+            source_dir = candidate_dir
+            break
+    resp = send_from_directory(source_dir, safe_name, conditional=True)
     resp.headers['Access-Control-Allow-Origin'] = '*'
     resp.headers['Access-Control-Expose-Headers'] = 'Content-Range, Content-Length, Accept-Ranges'
     resp.headers['Accept-Ranges'] = 'bytes'
@@ -2568,11 +2610,288 @@ def firestore_list_collection(collection_path, bearer_token=None):
             out.append(parsed)
         return out
 
+def firestore_delete_doc(doc_path, bearer_token=None):
+    """Elimina un documento en Firestore."""
+    doc_path = doc_path.strip("/")
+    if _FIREBASE_ADMIN_HAS_CREDS and _FIREBASE_DB_CLIENT is not None:
+        _FIREBASE_DB_CLIENT.document(doc_path).delete()
+        return True
+    if not bearer_token:
+        raise RuntimeError("Se requiere Service Account o Bearer token válido para eliminar en Firestore.")
+    url = f"https://firestore.googleapis.com/v1/projects/{FIREBASE_PROJECT_ID}/databases/(default)/documents/{doc_path}"
+    headers = {"Authorization": f"Bearer {bearer_token}"}
+    with httpx.Client(trust_env=False, timeout=15.0) as client:
+        resp = client.delete(url, headers=headers)
+        if resp.status_code not in (200, 204, 404):
+            raise RuntimeError(f"Firestore DELETE error ({resp.status_code}) en {doc_path}: {resp.text[:250]}")
+    return True
+
 def _sanitizar_project_id(project_id):
     clean = re.sub(r'[^a-zA-Z0-9_\-]', '', str(project_id or ''))
     if not clean:
         raise ValueError("project_id inválido.")
     return clean
+
+def detectar_duracion_segundos(media_path):
+    """Detecta con precisión la duración en segundos de cualquier archivo .mp3, .wav o .mp4."""
+    if not media_path or not os.path.exists(media_path):
+        return 0.0
+    try:
+        cmd_probe = [
+            "ffprobe", "-v", "error",
+            "-show_entries", "format=duration",
+            "-of", "default=noprint_wrappers=1:nokey=1",
+            media_path
+        ]
+        res_p = subprocess.run(cmd_probe, capture_output=True, text=True, timeout=12)
+        if res_p.returncode == 0 and res_p.stdout.strip():
+            val = float(res_p.stdout.strip())
+            if val > 0 and math.isfinite(val):
+                return round(val, 2)
+    except Exception:
+        pass
+    try:
+        _, ext = os.path.splitext(media_path.lower())
+        if ext in (".mp4", ".mkv", ".mov", ".webm"):
+            with VideoFileClip(media_path) as vc:
+                return round(float(vc.duration or 0.0), 2)
+        else:
+            with AudioFileClip(media_path) as ac:
+                return round(float(ac.duration or 0.0), 2)
+    except Exception:
+        return 0.0
+
+def formatear_duracion_humana_catalogo(segundos):
+    """Formatea segundos a texto legible para el catálogo público (ej. '1 h 42 min', '12 min', '45 s')."""
+    try:
+        seg = float(segundos or 0.0)
+    except (TypeError, ValueError):
+        return ""
+    if not math.isfinite(seg) or seg <= 0:
+        return ""
+    total = int(round(seg))
+    h = total // 3600
+    m = (total % 3600) // 60
+    s = total % 60
+    if h > 0:
+        return f"{h} h {m} min" if m > 0 else f"{h} h"
+    if m > 0:
+        if m < 10 and s > 0:
+            return f"{m} min {s:02d} s"
+        return f"{m} min"
+    return f"{max(1, s)} s"
+
+def obtener_rol_efectivo_usuario(uid, email, bearer_token=None):
+    """Obtiene el rol verificado del usuario desde Firestore (con respaldo en Redis)."""
+    if email and str(email).strip().lower() == ADMIN_EMAIL:
+        return "admin"
+    if uid:
+        try:
+            u_doc = firestore_get_doc(f"usuarios/{uid}", bearer_token=bearer_token)
+            if u_doc and u_doc.get("role"):
+                r = str(u_doc.get("role")).strip().lower()
+                if r != "admin":
+                    return r
+        except Exception:
+            pass
+        try:
+            raw_u = redis_client.get(f"user_data:{uid}")
+            if raw_u:
+                u_cached = json.loads(raw_u.decode("utf-8"))
+                r = str(u_cached.get("role") or "free").strip().lower()
+                if r != "admin":
+                    return r
+        except Exception:
+            pass
+    return "free"
+
+def _resolver_video_local_proyecto(safe_pid, video_url):
+    """Busca si el video del proyecto ya existe en /app/catalogo/videos, /app/catalogo o TEMP_DIR."""
+    candidates = []
+    if video_url:
+        for marker in ("/videos/", "/api/catalogo/media/"):
+            if marker in video_url:
+                fname = os.path.basename(video_url.split(marker)[-1].split("?")[0])
+                if fname:
+                    candidates.extend([
+                        os.path.join(CATALOGO_VIDEOS_DIR, fname),
+                        os.path.join(CATALOGO_DIR, fname),
+                        os.path.join(TEMP_DIR, fname),
+                    ])
+    candidates.extend([
+        os.path.join(CATALOGO_VIDEOS_DIR, f"{safe_pid}_original.mp4"),
+        os.path.join(TEMP_DIR, f"{safe_pid}_original.mp4"),
+    ])
+    for c in candidates:
+        if c and os.path.exists(c) and os.path.getsize(c) > 1000:
+            return c
+    return ""
+
+def convertir_audio_a_mp3_catalogo(src_path, dest_mp3_path, bitrate="128k"):
+    """Convierte cualquier pista (.wav, .mp3, .mp4) a MP3 limpio en /app/catalogo."""
+    os.makedirs(os.path.dirname(dest_mp3_path), exist_ok=True)
+    temp_mp3 = dest_mp3_path + ".tmp.mp3"
+    cmd = [
+        "ffmpeg", "-y",
+        "-i", src_path,
+        "-vn",
+        "-acodec", "libmp3lame",
+        "-b:a", bitrate,
+        "-ar", "44100",
+        temp_mp3
+    ]
+    res = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+    if res.returncode != 0 or not os.path.exists(temp_mp3) or os.path.getsize(temp_mp3) < 400:
+        raise RuntimeError(f"FFmpeg falló al convertir audio a MP3: {res.stderr[-300:]}")
+    os.replace(temp_mp3, dest_mp3_path)
+    return detectar_duracion_segundos(dest_mp3_path)
+
+def generar_mp4_catalogo(project_id, video_url, bloques, ad_volume, dest_mp4_path):
+    """
+    Genera el video .MP4 completo con la pista de audiodescripción integrada
+    en /app/catalogo/{project_id}.mp4 optimizado con +faststart para streaming inmediato.
+    """
+    safe_pid = _sanitizar_project_id(project_id)
+    os.makedirs(os.path.dirname(dest_mp4_path), exist_ok=True)
+
+    local_existing = _resolver_video_local_proyecto(safe_pid, video_url)
+    if local_existing:
+        video_path = local_existing
+    else:
+        if not video_url:
+            raise RuntimeError("No se encontró video_url del proyecto para generar el MP4 del catálogo.")
+        video_path = os.path.join(CATALOGO_VIDEOS_DIR, f"{safe_pid}_original.mp4")
+        descargar_video(video_url, video_path)
+
+    bloques_validos = [b for b in (bloques or []) if str(b.get("text") or "").strip()]
+    if not bloques_validos:
+        # Si el video ya viene audiodescrito o sin bloques adicionales, copiar y asegurar faststart
+        temp_copy = dest_mp4_path + ".tmp.mp4"
+        shutil.copy2(video_path, temp_copy)
+        optimizar_video_web(temp_copy, max_duracion_seg=None)
+        os.replace(temp_copy, dest_mp4_path)
+        return detectar_duracion_segundos(dest_mp4_path)
+
+    temp_wav = os.path.join(TEMP_DIR, f"cat_vidmix_{safe_pid}_{uuid.uuid4().hex}.wav")
+    temp_mp4 = dest_mp4_path + ".tmp.mp4"
+    rutas_archivos_ad = []
+    pistas_ad = []
+    video_original = None
+
+    try:
+        ad_vol = max(0.0, min(2.0, float(ad_volume if ad_volume is not None else 1.0)))
+    except (TypeError, ValueError):
+        ad_vol = 1.0
+
+    try:
+        video_original = VideoFileClip(video_path)
+        audio_original = video_original.audio
+        duracion_total = float(video_original.duration or 0.0)
+
+        bloques_ordenados = sorted(bloques_validos, key=lambda x: float(x.get("start", 0) or 0))
+        for i, bloque in enumerate(bloques_ordenados):
+            texto = str(bloque.get("text") or "").strip()
+            if not texto:
+                continue
+            inicio_clip = max(0.0, float(bloque.get("start", 0) or 0.0))
+            voz_id = str(bloque.get("voice") or "es-MX-JorgeNeural").strip()
+            rate = str(bloque.get("rate") or "+0%").strip()
+
+            path_audio = generar_audio_pro(texto, i, voz_id, proyecto_id=safe_pid, rate=rate)
+            if not path_audio or not os.path.exists(path_audio):
+                continue
+
+            rutas_archivos_ad.append(path_audio)
+            ad_clip = AudioFileClip(path_audio)
+            if ad_vol != 1.0:
+                ad_clip = ad_clip.volumex(ad_vol)
+            ad_clip = ad_clip.set_start(inicio_clip)
+            pistas_ad.append(ad_clip)
+
+        if duracion_total <= 0:
+            duracion_total = max([float(b.get("end", 0) or 0) for b in bloques_ordenados] + [10.0])
+
+        audio_tracks = []
+        if audio_original is not None:
+            audio_tracks.append(audio_original)
+        else:
+            def _silencio(t):
+                if isinstance(t, np.ndarray):
+                    return np.zeros((len(t), 2))
+                return np.zeros(2)
+            base_sil = AudioClip(_silencio, duration=duracion_total)
+            base_sil.fps = 44100
+            audio_tracks.append(base_sil)
+
+        audio_tracks.extend(pistas_ad)
+        audio_compuesto = CompositeAudioClip(audio_tracks)
+        audio_compuesto.duration = duracion_total
+        audio_compuesto.fps = 44100
+        audio_compuesto.write_audiofile(temp_wav, fps=44100, codec="pcm_s16le", verbose=False, logger=None)
+
+        # Cerrar clip antes de muxing con FFmpeg
+        video_original.close()
+        video_original = None
+
+        # Intento 1: Muxing ultrarrápido (-c:v copy) si el video ya es H.264 720p optimizado
+        cmd_fast = [
+            "ffmpeg", "-y",
+            "-i", video_path,
+            "-i", temp_wav,
+            "-map", "0:v:0",
+            "-map", "1:a:0",
+            "-c:v", "copy",
+            "-c:a", "aac",
+            "-b:a", "128k",
+            "-ar", "44100",
+            "-movflags", "+faststart",
+            "-shortest",
+            temp_mp4
+        ]
+        res_fast = subprocess.run(cmd_fast, capture_output=True, text=True, timeout=600)
+        if res_fast.returncode != 0 or not os.path.exists(temp_mp4) or os.path.getsize(temp_mp4) < 1000:
+            cmd_enc = [
+                "ffmpeg", "-y",
+                "-i", video_path,
+                "-i", temp_wav,
+                "-map", "0:v:0",
+                "-map", "1:a:0",
+                "-vf", "scale='min(1280,iw)':-2",
+                "-c:v", "libx264",
+                "-preset", "veryfast",
+                "-crf", "25",
+                "-maxrate", "2500k",
+                "-bufsize", "4000k",
+                "-c:a", "aac",
+                "-b:a", "128k",
+                "-ar", "44100",
+                "-movflags", "+faststart",
+                "-shortest",
+                temp_mp4
+            ]
+            res_enc = subprocess.run(cmd_enc, capture_output=True, text=True, timeout=900)
+            if res_enc.returncode != 0 or not os.path.exists(temp_mp4) or os.path.getsize(temp_mp4) < 1000:
+                raise RuntimeError(f"FFmpeg falló al ensamblar MP4 del catálogo: {res_enc.stderr[-300:]}")
+
+        os.replace(temp_mp4, dest_mp4_path)
+        return detectar_duracion_segundos(dest_mp4_path) or duracion_total
+    finally:
+        if video_original is not None:
+            try:
+                video_original.close()
+            except Exception:
+                pass
+        for clip in pistas_ad:
+            try:
+                clip.close()
+            except Exception:
+                pass
+        for p_tmp in [temp_wav, temp_mp4] + rutas_archivos_ad:
+            if p_tmp and os.path.exists(p_tmp):
+                try:
+                    os.remove(p_tmp)
+                except Exception:
+                    pass
 
 def _ruta_meta_catalogo(project_id):
     return os.path.join(CATALOGO_DIR, f"meta_{_sanitizar_project_id(project_id)}.json")
@@ -2675,7 +2994,8 @@ def generar_mp3_ligero_catalogo(project_id, video_url, bloques, ad_volume, dest_
     """
     safe_pid = _sanitizar_project_id(project_id)
     os.makedirs(os.path.dirname(dest_mp3_path), exist_ok=True)
-    video_path = os.path.join(TEMP_DIR, f"{safe_pid}_original.mp4")
+    local_existing = _resolver_video_local_proyecto(safe_pid, video_url)
+    video_path = local_existing if local_existing else os.path.join(CATALOGO_VIDEOS_DIR, f"{safe_pid}_original.mp4")
 
     if not os.path.exists(video_path):
         if not video_url:
@@ -2777,9 +3097,9 @@ def generar_mp3_ligero_catalogo(project_id, video_url, bloques, ad_volume, dest_
 @app.route('/api/proyectos/<project_id>/solicitar-publicacion', methods=['POST', 'OPTIONS'])
 def api_solicitar_publicacion(project_id):
     """
-    1. Endpoint de solicitud de publicación (usuario autenticado con email_verified == true).
-    Marca el proyecto con estado_publicacion='en_revision' y registra catalogo_peliculas/{project_id}
-    con publicada=false, estado='en_revision', uid_creador, titulo, sinopsis y genero.
+    1. Endpoint de envío al Administrador para revisión de catálogo (EXCLUSIVO Colaboradores y Superadmin).
+    Guarda el formulario completo del video (título, género, sinopsis accesible, portada WebP, audio opcional
+    .mp3/.wav y duración autodetectada) en /app/catalogo, en el proyecto del creador y en catalogo_peliculas/{project_id}.
     """
     if request.method == 'OPTIONS':
         resp = Response()
@@ -2791,17 +3111,30 @@ def api_solicitar_publicacion(project_id):
     try:
         safe_pid = _sanitizar_project_id(project_id)
         auth_info = verificar_token_firebase_request()
-        uid = auth_info["uid"]
-        email = auth_info["email"]
-        is_super = (email == ADMIN_EMAIL)
+        caller_uid = auth_info["uid"]
+        caller_email = auth_info["email"]
+        is_super = (caller_email == ADMIN_EMAIL)
 
         if not auth_info["email_verified"] and not is_super:
             return jsonify({
                 "status": "error",
-                "message": "Debes verificar tu correo electrónico antes de enviar un proyecto a revisión para publicar."
+                "message": "Debes verificar tu correo electrónico antes de enviar una obra al Administrador."
             }), 403
 
-        # Soportar tanto multipart/form-data (con archivo 'portada') como application/json
+        rol_caller = obtener_rol_efectivo_usuario(caller_uid, caller_email, bearer_token=auth_info["raw_token"])
+        if not is_super and rol_caller != "colaborador":
+            return jsonify({
+                "status": "error",
+                "message": "Acceso restringido: solo los usuarios con categoría COLABORADOR autorizados por el Administrador pueden enviar obras para cineparaciegos.com."
+            }), 403
+
+        portada_bytes = None
+        portada_url_directa = ""
+        audio_upload_file = None
+        audio_url_directa = ""
+        acepta_derechos = False
+        owner_uid_param = ""
+
         if request.content_type and "multipart/form-data" in request.content_type.lower():
             form = request.form
             titulo = (form.get("titulo") or "").strip()
@@ -2810,12 +3143,20 @@ def api_solicitar_publicacion(project_id):
             duracion = (form.get("duracion") or "").strip()
             video_url = (form.get("video_url") or "").strip()
             thumbnail_fallback = (form.get("thumbnail_url") or "").strip()
+            portada_url_directa = (form.get("portada_url") or "").strip()
+            audio_url_directa = (form.get("audio_url") or "").strip()
+            owner_uid_param = (form.get("owner_uid") or "").strip()
+            acepta_derechos = str(form.get("acepta_derechos") or "").lower() in ("true", "1", "yes", "on", "si")
             raw_ad_vol = form.get("ad_volume", "1.0")
             raw_bloques = form.get("bloques_json") or form.get("bloques") or ""
             bloques = json.loads(raw_bloques) if raw_bloques else []
+
             portada_file = request.files.get("portada")
-            portada_bytes = portada_file.read() if (portada_file and portada_file.filename) else None
-            portada_str = None if portada_bytes else thumbnail_fallback
+            if portada_file and portada_file.filename:
+                portada_bytes = portada_file.read()
+            portada_str = None if portada_bytes else (portada_url_directa or thumbnail_fallback)
+
+            audio_upload_file = request.files.get("audio_file") or request.files.get("media_file")
         else:
             body = request.json or {}
             titulo = str(body.get("titulo") or "").strip()
@@ -2823,53 +3164,116 @@ def api_solicitar_publicacion(project_id):
             genero = str(body.get("genero") or "Cortometraje").strip()
             duracion = str(body.get("duracion") or "").strip()
             video_url = str(body.get("video_url") or "").strip()
+            portada_url_directa = str(body.get("portada_url") or "").strip()
+            audio_url_directa = str(body.get("audio_url") or "").strip()
+            owner_uid_param = str(body.get("owner_uid") or "").strip()
+            acepta_derechos = bool(body.get("acepta_derechos", False))
             raw_ad_vol = body.get("ad_volume", 1.0)
             bloques = body.get("bloques") if isinstance(body.get("bloques"), list) else []
-            portada_bytes = None
-            portada_str = body.get("portada") or body.get("thumbnail_url") or ""
+            portada_str = portada_url_directa or body.get("portada") or body.get("thumbnail_url") or ""
 
-        if not titulo or not sinopsis:
+        if not titulo or not genero or not sinopsis:
             return jsonify({
                 "status": "error",
-                "message": "El título y la sinopsis son obligatorios para enviar a revisión."
+                "message": "El título, el género y la sinopsis accesible son obligatorios."
             }), 400
+
+        if not is_super and not acepta_derechos:
+            return jsonify({
+                "status": "error",
+                "message": "Debes confirmar que eres autor independiente o cuentas con los derechos de la obra para enviarla a revisión."
+            }), 400
+
+        # Determinar el dueño del proyecto (el Colaborador, o owner_uid si lo edita el Superadmin)
+        target_uid = (owner_uid_param if (is_super and owner_uid_param) else caller_uid)
+        target_email = caller_email
+        if target_uid != caller_uid:
+            owner_doc = firestore_get_doc(f"usuarios/{target_uid}", bearer_token=auth_info["raw_token"]) or {}
+            target_email = str(owner_doc.get("email") or target_uid).strip().lower()
 
         try:
             ad_volume = max(0.0, min(2.0, float(raw_ad_vol)))
         except (TypeError, ValueError):
             ad_volume = 1.0
 
-        # Si faltan video_url o bloques (ej. enviado desde Dashboard), leerlos del proyecto del usuario en Firestore
-        proj_doc_path = f"usuarios/{uid}/proyectos/{safe_pid}"
+        proj_doc_path = f"usuarios/{target_uid}/proyectos/{safe_pid}"
         existing_proj = firestore_get_doc(proj_doc_path, bearer_token=auth_info["raw_token"])
         if not existing_proj:
-            return jsonify({"status": "error", "message": "Proyecto no encontrado en tu cuenta."}), 404
+            return jsonify({"status": "error", "message": "Proyecto no encontrado."}), 404
 
         if not video_url:
             video_url = str(existing_proj.get("video_url") or "").strip()
         if not portada_bytes and not portada_str:
-            portada_str = str(existing_proj.get("thumbnailUrl") or "").strip()
+            portada_str = str(existing_proj.get("portada_publicacion_url") or existing_proj.get("thumbnailUrl") or "").strip()
         if not bloques:
             bloques = firestore_list_collection(f"{proj_doc_path}/bloques", bearer_token=auth_info["raw_token"])
+
+        # Si el colaborador adjuntó un archivo de audio (.mp3 / .wav), validarlo y guardarlo en /app/catalogo
+        custom_audio_local_path = ""
+        custom_audio_public_url = ""
+        duracion_seg = 0.0
+
+        if audio_upload_file and audio_upload_file.filename:
+            _, a_ext = os.path.splitext(audio_upload_file.filename.lower())
+            if a_ext == ".mp4" and not is_super:
+                return jsonify({
+                    "status": "error",
+                    "message": "La subida directa de archivos .MP4 al catálogo está permitida únicamente al Administrador."
+                }), 403
+            if a_ext not in (".mp3", ".wav", ".mp4"):
+                return jsonify({
+                    "status": "error",
+                    "message": "Formato no válido. Usa .MP3 o .WAV (y .MP4 solo para Administrador)."
+                }), 400
+            raw_tmp = os.path.join(TEMP_DIR, f"sub_media_{safe_pid}_{uuid.uuid4().hex}{a_ext}")
+            audio_upload_file.save(raw_tmp)
+            try:
+                custom_mp3_name = f"{safe_pid}_custom_ad.mp3"
+                custom_audio_local_path = os.path.join(CATALOGO_DIR, custom_mp3_name)
+                duracion_seg = convertir_audio_a_mp3_catalogo(raw_tmp, custom_audio_local_path, bitrate="128k")
+                custom_audio_public_url = f"{PUBLIC_API_URL}/api/catalogo/media/{custom_mp3_name}?t={int(time.time())}"
+            finally:
+                if os.path.exists(raw_tmp):
+                    try:
+                        os.remove(raw_tmp)
+                    except Exception:
+                        pass
+        elif audio_url_directa:
+            if audio_url_directa.lower().split("?")[0].endswith(".mp4") and not is_super:
+                return jsonify({
+                    "status": "error",
+                    "message": "Las URLs .MP4 directas están permitidas únicamente al Administrador."
+                }), 403
+            custom_audio_public_url = audio_url_directa
+
+        # Autodetectar duración real del video o bloques si aún no se calculó
+        local_video_candidate = _resolver_video_local_proyecto(safe_pid, video_url)
+        if duracion_seg <= 0 and local_video_candidate:
+            duracion_seg = detectar_duracion_segundos(local_video_candidate)
+        if duracion_seg <= 0 and bloques:
+            duracion_seg = max([float(b.get("end", 0) or 0) for b in bloques] + [0.0])
+
+        duracion_auto = formatear_duracion_humana_catalogo(duracion_seg)
+        if duracion_auto:
+            duracion = duracion_auto
 
         # Guardar vista previa optimizada de la portada en /app/catalogo/{project_id}_preview.webp
         preview_webp_name = f"{safe_pid}_preview.webp"
         preview_webp_path = os.path.join(CATALOGO_DIR, preview_webp_name)
         portada_preview_url = ""
-        local_video_candidate = os.path.join(TEMP_DIR, f"{safe_pid}_original.mp4")
         try:
-            if portada_bytes or portada_str or os.path.exists(local_video_candidate):
+            if portada_bytes or portada_str or local_video_candidate:
                 optimizar_portada_a_webp(
                     preview_webp_path,
                     raw_bytes=portada_bytes,
                     image_str=portada_str,
-                    fallback_video_path=local_video_candidate if os.path.exists(local_video_candidate) else None
+                    fallback_video_path=local_video_candidate if local_video_candidate else None
                 )
                 portada_preview_url = f"{PUBLIC_API_URL}/api/catalogo/media/{preview_webp_name}?t={int(time.time())}"
         except Exception as e_cov:
             print(f"[Solicitar Publicación Warning] No se pudo pre-generar portada preview: {e_cov}", flush=True)
 
-        # Invalidar cualquier preview de audio anterior si el usuario reenvió cambios
+        # Invalidar cualquier preview de audio anterior si el colaborador reenvió cambios
         old_prev_mp3 = os.path.join(CATALOGO_DIR, f"{safe_pid}_preview.mp3")
         if os.path.exists(old_prev_mp3):
             try:
@@ -2877,26 +3281,29 @@ def api_solicitar_publicacion(project_id):
             except Exception:
                 pass
 
-        # Guardar snapshot técnico en /app/catalogo/meta_{project_id}.json para el momento de aprobación
         meta_snapshot = {
             "proyecto_id": safe_pid,
-            "uid_creador": uid,
-            "email_creador": email,
+            "uid_creador": target_uid,
+            "email_creador": target_email,
             "titulo": titulo,
             "sinopsis": sinopsis,
             "genero": genero,
             "duracion": duracion,
+            "duracion_segundos": duracion_seg,
             "video_url": video_url,
+            "custom_audio_local_path": custom_audio_local_path,
+            "custom_audio_url": custom_audio_public_url,
             "ad_volume": ad_volume,
             "bloques": bloques,
             "portada_preview_path": preview_webp_path if os.path.exists(preview_webp_path) else "",
-            "portada_fallback_str": portada_str if (portada_str and not portada_str.startswith("data:")) else "",
+            "portada_fallback_str": portada_url_directa or (portada_str if (portada_str and not str(portada_str).startswith("data:")) else ""),
+            "acepta_derechos_autor": True,
             "estado": "en_revision",
             "submitted_at": int(time.time())
         }
         _guardar_meta_catalogo(safe_pid, meta_snapshot)
 
-        # 1. Marcar el proyecto del usuario con estado_publicacion: "en_revision"
+        # 1. Guardar formulario persistente en el proyecto del colaborador
         firestore_upsert_doc(
             proj_doc_path,
             {
@@ -2905,26 +3312,34 @@ def api_solicitar_publicacion(project_id):
                 "sinopsis_publicacion": sinopsis,
                 "genero_publicacion": genero,
                 "duracion_publicacion": str(duracion),
+                "duracion_segundos": duracion_seg,
+                "portada_publicacion_url": portada_url_directa or portada_preview_url,
+                "audio_publicacion_url": custom_audio_public_url,
+                "acepta_derechos_autor": True,
                 "fecha_solicitud_publicacion": "__SERVER_TIMESTAMP__"
             },
             bearer_token=auth_info["raw_token"]
         )
 
-        # 2. Crear/actualizar documento en catalogo_peliculas/{project_id}
+        # 2. Registrar/actualizar en catalogo_peliculas/{project_id} para el Panel y Dashboard del Administrador
         catalogo_doc = {
             "proyecto_id": safe_pid,
             "publicada": False,
             "estado": "en_revision",
-            "uid_creador": uid,
-            "email_creador": email,
+            "uid_creador": target_uid,
+            "email_creador": target_email,
             "titulo": titulo,
             "sinopsis": sinopsis,
             "genero": genero,
             "duracion": str(duracion),
+            "duracion_segundos": duracion_seg,
             "bloques_count": len([b for b in (bloques or []) if str(b.get("text") or "").strip()]),
             "ad_volume": ad_volume,
             "video_source_url": video_url,
+            "custom_audio_url": custom_audio_public_url,
             "portada_preview_url": portada_preview_url,
+            "portada_directa_url": portada_url_directa,
+            "acepta_derechos_autor": True,
             "fecha_solicitud": "__SERVER_TIMESTAMP__",
             "updatedAt": "__SERVER_TIMESTAMP__"
         }
@@ -2936,9 +3351,11 @@ def api_solicitar_publicacion(project_id):
 
         return jsonify({
             "status": "success",
-            "message": "Proyecto enviado a revisión para publicar con éxito.",
+            "message": "Obra enviada al Administrador para revisión de publicación en CineParaCiegos.com.",
             "proyecto_id": safe_pid,
             "estado_publicacion": "en_revision",
+            "duracion": duracion,
+            "duracion_segundos": duracion_seg,
             "portada_preview_url": portada_preview_url
         }), 200
 
@@ -2949,31 +3366,49 @@ def api_solicitar_publicacion(project_id):
         return jsonify({"status": "error", "message": f"Error al solicitar publicación: {str(e)}"}), 500
 
 
-def _resolver_insumos_proyecto_catalogo(safe_pid, admin_token):
-    """Recupera metadatos, video_url, bloques y portada de una solicitud desde /app/catalogo o Firestore."""
+def _resolver_insumos_proyecto_catalogo(safe_pid, admin_token, override_uid_creador=""):
+    """Recupera metadatos, video_url, bloques, audio personalizado y portada desde /app/catalogo o Firestore."""
     meta = _leer_meta_catalogo(safe_pid)
     cat_doc = firestore_get_doc(f"catalogo_peliculas/{safe_pid}", bearer_token=admin_token) or {}
 
-    uid_creador = meta.get("uid_creador") or cat_doc.get("uid_creador") or ""
+    uid_creador = override_uid_creador or meta.get("uid_creador") or cat_doc.get("uid_creador") or ""
     email_creador = meta.get("email_creador") or cat_doc.get("email_creador") or ""
-    titulo = meta.get("titulo") or cat_doc.get("titulo") or "Sin título"
+    titulo = meta.get("titulo") or cat_doc.get("titulo") or ""
     sinopsis = meta.get("sinopsis") or cat_doc.get("sinopsis") or ""
     genero = meta.get("genero") or cat_doc.get("genero") or "Cortometraje"
     duracion = meta.get("duracion") or cat_doc.get("duracion") or ""
     video_url = meta.get("video_url") or cat_doc.get("video_source_url") or ""
+    custom_audio_local = meta.get("custom_audio_local_path") or ""
+    custom_audio_url = meta.get("custom_audio_url") or cat_doc.get("custom_audio_url") or ""
     ad_volume = meta.get("ad_volume", cat_doc.get("ad_volume", 1.0))
-    bloques = meta.get("bloques") or []
-    portada_fallback = meta.get("portada_fallback_str") or ""
+    bloques = []
+    portada_fallback = meta.get("portada_fallback_str") or cat_doc.get("portada_directa_url") or cat_doc.get("portada_url") or ""
 
-    if uid_creador and (not video_url or not bloques):
+    # Siempre priorizar los bloques más recientes de Firestore por si el Administrador acaba de editarlos en editor.html
+    if uid_creador:
         proj_path = f"usuarios/{uid_creador}/proyectos/{safe_pid}"
         proj_doc = firestore_get_doc(proj_path, bearer_token=admin_token) or {}
+        if not titulo:
+            titulo = str(proj_doc.get("titulo_publicacion") or proj_doc.get("name") or "Sin título").strip()
+        if not sinopsis:
+            sinopsis = str(proj_doc.get("sinopsis_publicacion") or "").strip()
+        if not genero:
+            genero = str(proj_doc.get("genero_publicacion") or "Cortometraje").strip()
         if not video_url:
             video_url = str(proj_doc.get("video_url") or "").strip()
         if not portada_fallback:
-            portada_fallback = str(proj_doc.get("thumbnailUrl") or "").strip()
-        if not bloques:
-            bloques = firestore_list_collection(f"{proj_path}/bloques", bearer_token=admin_token)
+            portada_fallback = str(proj_doc.get("portada_publicacion_url") or proj_doc.get("thumbnailUrl") or "").strip()
+        if not email_creador:
+            u_doc = firestore_get_doc(f"usuarios/{uid_creador}", bearer_token=admin_token) or {}
+            email_creador = str(u_doc.get("email") or "").strip()
+        fresh_bloques = firestore_list_collection(f"{proj_path}/bloques", bearer_token=admin_token)
+        if fresh_bloques:
+            bloques = fresh_bloques
+
+    if not bloques:
+        bloques = meta.get("bloques") or []
+    if not titulo:
+        titulo = "Sin título"
 
     return {
         "uid_creador": uid_creador,
@@ -2983,6 +3418,8 @@ def _resolver_insumos_proyecto_catalogo(safe_pid, admin_token):
         "genero": genero,
         "duracion": duracion,
         "video_url": video_url,
+        "custom_audio_local": custom_audio_local,
+        "custom_audio_url": custom_audio_url,
         "ad_volume": ad_volume,
         "bloques": bloques,
         "portada_fallback": portada_fallback
@@ -2991,7 +3428,7 @@ def _resolver_insumos_proyecto_catalogo(safe_pid, admin_token):
 
 @app.route('/api/admin/catalogo/<project_id>/generar-preview', methods=['POST', 'OPTIONS'])
 def api_admin_generar_preview_catalogo(project_id):
-    """Genera (o reutiliza) un MP3 96k de vista previa para que el Superadmin escuche la mezcla antes de aprobar."""
+    """Genera un MP3 96k de vista previa con los bloques actuales para que el Superadmin escuche la mezcla."""
     if request.method == 'OPTIONS':
         resp = Response()
         resp.headers['Access-Control-Allow-Origin'] = '*'
@@ -3008,8 +3445,10 @@ def api_admin_generar_preview_catalogo(project_id):
         preview_mp3_name = f"{safe_pid}_preview.mp3"
         preview_mp3_path = os.path.join(CATALOGO_DIR, preview_mp3_name)
 
-        if not os.path.exists(preview_mp3_path) or os.path.getsize(preview_mp3_path) < 500:
-            insumos = _resolver_insumos_proyecto_catalogo(safe_pid, auth_info["raw_token"])
+        insumos = _resolver_insumos_proyecto_catalogo(safe_pid, auth_info["raw_token"])
+        if insumos["custom_audio_local"] and os.path.exists(insumos["custom_audio_local"]):
+            shutil.copy2(insumos["custom_audio_local"], preview_mp3_path)
+        else:
             generar_mp3_ligero_catalogo(
                 safe_pid,
                 insumos["video_url"],
@@ -3032,10 +3471,10 @@ def api_admin_generar_preview_catalogo(project_id):
 @app.route('/api/admin/catalogo/<project_id>/aprobar', methods=['POST', 'OPTIONS'])
 def api_admin_aprobar_catalogo(project_id):
     """
-    2. Endpoint de aprobación (exclusivo Superadmin editor.online.latam@gmail.com).
-    Extrae y convierte únicamente el audio final con audiodescripción a MP3 ligero (96k) y
-    optimiza la portada a WebP (~100-200 KB) en /app/catalogo/{project_id}.mp3 y .webp,
-    actualizando catalogo_peliculas/{project_id} con publicada=true y estado='publicada'.
+    2. Endpoint exclusivo del Superadministrador para publicar/actualizar una obra en CineParaCiegos.com.
+    Permite al Administrador elegir si desea publicar SOLO EL AUDIO (.MP3) o EL VIDEO COMPLETO (.MP4)
+    para los proyectos enviados por Colaboradores (o propios), además de guardar el formulario completo
+    y autodetectar la duración real en /app/catalogo.
     """
     if request.method == 'OPTIONS':
         resp = Response()
@@ -3049,77 +3488,195 @@ def api_admin_aprobar_catalogo(project_id):
         if auth_info["email"] != ADMIN_EMAIL:
             return jsonify({
                 "status": "error",
-                "message": f"Acceso denegado: solo el Superadministrador ({ADMIN_EMAIL}) puede aprobar publicaciones."
+                "message": f"Acceso denegado: solo el Superadministrador ({ADMIN_EMAIL}) puede publicar en CineParaCiegos.com."
             }), 403
 
         safe_pid = _sanitizar_project_id(project_id)
-        insumos = _resolver_insumos_proyecto_catalogo(safe_pid, auth_info["raw_token"])
 
-        # Permitir que el Superadmin ajuste opcionalmente título/sinopsis/género al aprobar
-        body = request.json if request.is_json else {}
-        body = body or {}
-        titulo = str(body.get("titulo") or insumos["titulo"]).strip()
-        sinopsis = str(body.get("sinopsis") or insumos["sinopsis"]).strip()
-        genero = str(body.get("genero") or insumos["genero"]).strip()
-        duracion = str(body.get("duracion") or insumos["duracion"]).strip()
+        portada_bytes = None
+        portada_url_input = ""
+        media_upload_file = None
+        media_url_input = ""
+        owner_uid_input = ""
+        formato_publicacion = "audio"  # "audio" (.mp3) o "video" (.mp4)
+
+        if request.content_type and "multipart/form-data" in request.content_type.lower():
+            form = request.form
+            owner_uid_input = (form.get("owner_uid") or form.get("uid_creador") or "").strip()
+            insumos = _resolver_insumos_proyecto_catalogo(safe_pid, auth_info["raw_token"], override_uid_creador=owner_uid_input)
+            titulo = (form.get("titulo") or insumos["titulo"]).strip()
+            sinopsis = (form.get("sinopsis") or insumos["sinopsis"]).strip()
+            genero = (form.get("genero") or insumos["genero"]).strip()
+            duracion = (form.get("duracion") or "").strip()
+            formato_publicacion = (form.get("formato_publicacion") or "audio").strip().lower()
+            portada_url_input = (form.get("portada_url") or "").strip()
+            media_url_input = (form.get("media_url") or form.get("audio_url") or "").strip()
+            p_file = request.files.get("portada")
+            if p_file and p_file.filename:
+                portada_bytes = p_file.read()
+            media_upload_file = request.files.get("media_file") or request.files.get("audio_file")
+        else:
+            body = (request.json if request.is_json else {}) or {}
+            owner_uid_input = str(body.get("owner_uid") or body.get("uid_creador") or "").strip()
+            insumos = _resolver_insumos_proyecto_catalogo(safe_pid, auth_info["raw_token"], override_uid_creador=owner_uid_input)
+            titulo = str(body.get("titulo") or insumos["titulo"]).strip()
+            sinopsis = str(body.get("sinopsis") or insumos["sinopsis"]).strip()
+            genero = str(body.get("genero") or insumos["genero"]).strip()
+            duracion = str(body.get("duracion") or "").strip()
+            formato_publicacion = str(body.get("formato_publicacion") or "audio").strip().lower()
+            portada_url_input = str(body.get("portada_url") or "").strip()
+            media_url_input = str(body.get("media_url") or body.get("audio_url") or "").strip()
+
+        if not titulo or not sinopsis:
+            return jsonify({"status": "error", "message": "El título y la sinopsis accesible son obligatorios."}), 400
 
         os.makedirs(CATALOGO_DIR, exist_ok=True)
         final_mp3_path = os.path.join(CATALOGO_DIR, f"{safe_pid}.mp3")
+        final_mp4_path = os.path.join(CATALOGO_DIR, f"{safe_pid}.mp4")
         final_webp_path = os.path.join(CATALOGO_DIR, f"{safe_pid}.webp")
-        preview_mp3_path = os.path.join(CATALOGO_DIR, f"{safe_pid}_preview.mp3")
         preview_webp_path = os.path.join(CATALOGO_DIR, f"{safe_pid}_preview.webp")
 
-        # 1. Generar /app/catalogo/{project_id}.mp3 (FFmpeg -vn -acodec libmp3lame -b:a 96k)
+        ts_now = int(time.time())
+        tipo_medio = "video" if formato_publicacion == "video" else "audio"
+        audio_url_final = ""
+        video_url_final = ""
         duracion_seg_real = 0.0
-        if os.path.exists(preview_mp3_path) and os.path.getsize(preview_mp3_path) > 500:
-            os.replace(preview_mp3_path, final_mp3_path)
-        else:
-            duracion_seg_real = generar_mp3_ligero_catalogo(
-                safe_pid,
-                insumos["video_url"],
-                insumos["bloques"],
-                insumos["ad_volume"],
-                final_mp3_path
-            )
 
-        if not duracion and duracion_seg_real > 0:
-            mins = int(duracion_seg_real // 60)
-            secs = int(duracion_seg_real % 60)
-            duracion = f"{mins:02d}:{secs:02d}"
-
-        # 2. Generar /app/catalogo/{project_id}.webp (~100-200 KB)
-        local_video_path = os.path.join(TEMP_DIR, f"{safe_pid}_original.mp4")
-        if os.path.exists(preview_webp_path) and os.path.getsize(preview_webp_path) > 300:
-            optimizar_portada_a_webp(final_webp_path, image_str=preview_webp_path)
+        # A. Si el Administrador subió un archivo propio (.mp3, .wav o .mp4) en el formulario
+        if media_upload_file and media_upload_file.filename:
+            _, m_ext = os.path.splitext(media_upload_file.filename.lower())
+            if m_ext not in (".mp3", ".wav", ".mp4"):
+                return jsonify({"status": "error", "message": "Formato no soportado. Usa .MP3, .WAV o .MP4."}), 400
+            tmp_in = os.path.join(TEMP_DIR, f"adm_cat_{safe_pid}_{uuid.uuid4().hex}{m_ext}")
+            media_upload_file.save(tmp_in)
             try:
-                os.remove(preview_webp_path)
-            except Exception:
-                pass
+                if m_ext == ".mp4":
+                    optimizar_video_web(tmp_in, max_duracion_seg=None)
+                    os.replace(tmp_in, final_mp4_path)
+                    tipo_medio = "video"
+                    video_url_final = f"{PUBLIC_API_URL}/api/catalogo/media/{safe_pid}.mp4?v={ts_now}"
+                    try:
+                        convertir_audio_a_mp3_catalogo(final_mp4_path, final_mp3_path, bitrate="96k")
+                        audio_url_final = f"{PUBLIC_API_URL}/api/catalogo/media/{safe_pid}.mp3?v={ts_now}"
+                    except Exception:
+                        pass
+                    duracion_seg_real = detectar_duracion_segundos(final_mp4_path)
+                else:
+                    duracion_seg_real = convertir_audio_a_mp3_catalogo(tmp_in, final_mp3_path, bitrate="128k")
+                    tipo_medio = "audio"
+                    audio_url_final = f"{PUBLIC_API_URL}/api/catalogo/media/{safe_pid}.mp3?v={ts_now}"
+            finally:
+                if os.path.exists(tmp_in):
+                    try:
+                        os.remove(tmp_in)
+                    except Exception:
+                        pass
+
+        # B. Si el Administrador pegó una URL directa de archivo multimedia
+        elif media_url_input:
+            clean_m_url = media_url_input.split("?")[0].lower()
+            if clean_m_url.endswith(".mp4"):
+                tipo_medio = "video"
+                video_url_final = media_url_input
+                local_m = _resolver_video_local_proyecto(safe_pid, media_url_input)
+                if local_m:
+                    duracion_seg_real = detectar_duracion_segundos(local_m)
+            else:
+                tipo_medio = "audio"
+                audio_url_final = media_url_input
+                if "/api/catalogo/media/" in media_url_input:
+                    fn = os.path.basename(media_url_input.split("/api/catalogo/media/")[-1].split("?")[0])
+                    cand = os.path.join(CATALOGO_DIR, fn)
+                    if os.path.exists(cand):
+                        duracion_seg_real = detectar_duracion_segundos(cand)
+
+        # C. Exportación automática desde el proyecto de AudescAI ( Video MP4 completo vs Solo Audio MP3 )
+        else:
+            if tipo_medio == "video":
+                duracion_seg_real = generar_mp4_catalogo(
+                    safe_pid,
+                    insumos["video_url"],
+                    insumos["bloques"],
+                    insumos["ad_volume"],
+                    final_mp4_path
+                )
+                video_url_final = f"{PUBLIC_API_URL}/api/catalogo/media/{safe_pid}.mp4?v={ts_now}"
+                try:
+                    convertir_audio_a_mp3_catalogo(final_mp4_path, final_mp3_path, bitrate="96k")
+                    audio_url_final = f"{PUBLIC_API_URL}/api/catalogo/media/{safe_pid}.mp3?v={ts_now}"
+                except Exception:
+                    pass
+            else:
+                if insumos["custom_audio_local"] and os.path.exists(insumos["custom_audio_local"]):
+                    shutil.copy2(insumos["custom_audio_local"], final_mp3_path)
+                    duracion_seg_real = detectar_duracion_segundos(final_mp3_path)
+                else:
+                    duracion_seg_real = generar_mp3_ligero_catalogo(
+                        safe_pid,
+                        insumos["video_url"],
+                        insumos["bloques"],
+                        insumos["ad_volume"],
+                        final_mp3_path
+                    )
+                    if duracion_seg_real <= 0:
+                        duracion_seg_real = detectar_duracion_segundos(final_mp3_path)
+                audio_url_final = f"{PUBLIC_API_URL}/api/catalogo/media/{safe_pid}.mp3?v={ts_now}"
+                # Si antes estaba publicado como video y ahora el Admin eligió Solo Audio, limpiar el MP4 público
+                if os.path.exists(final_mp4_path):
+                    try:
+                        os.remove(final_mp4_path)
+                    except Exception:
+                        pass
+
+        # Duración autodetectada obligatoria para mostrar en CineParaCiegos.com
+        dur_auto_txt = formatear_duracion_humana_catalogo(duracion_seg_real)
+        if dur_auto_txt:
+            duracion = dur_auto_txt
+        elif not duracion:
+            duracion = insumos["duracion"] or "Audio AD"
+
+        # 2. Generar portada /app/catalogo/{project_id}.webp (~100-200 KB)
+        local_video_for_cover = final_mp4_path if os.path.exists(final_mp4_path) else _resolver_video_local_proyecto(safe_pid, insumos["video_url"])
+        if portada_bytes or portada_url_input:
+            optimizar_portada_a_webp(
+                final_webp_path,
+                raw_bytes=portada_bytes,
+                image_str=portada_url_input,
+                fallback_video_path=local_video_for_cover if local_video_for_cover else None
+            )
+        elif os.path.exists(preview_webp_path) and os.path.getsize(preview_webp_path) > 300:
+            optimizar_portada_a_webp(final_webp_path, image_str=preview_webp_path)
         else:
             optimizar_portada_a_webp(
                 final_webp_path,
                 image_str=insumos["portada_fallback"],
-                fallback_video_path=local_video_path if os.path.exists(local_video_path) else None
+                fallback_video_path=local_video_for_cover if local_video_for_cover else None
             )
 
-        audio_url = f"{PUBLIC_API_URL}/api/catalogo/media/{safe_pid}.mp3"
-        portada_url = f"{PUBLIC_API_URL}/api/catalogo/media/{safe_pid}.webp"
+        portada_url = f"{PUBLIC_API_URL}/api/catalogo/media/{safe_pid}.webp?v={ts_now}"
 
         # 3. Actualizar catalogo_peliculas/{project_id} en Firestore
+        uid_creador_eff = insumos["uid_creador"] or auth_info["uid"]
+        email_creador_eff = insumos["email_creador"] or auth_info["email"]
+
         update_catalogo = {
             "proyecto_id": safe_pid,
             "publicada": True,
             "estado": "publicada",
-            "uid_creador": insumos["uid_creador"],
-            "email_creador": insumos["email_creador"],
+            "tipo_medio": tipo_medio,
+            "uid_creador": uid_creador_eff,
+            "email_creador": email_creador_eff,
             "titulo": titulo,
             "sinopsis": sinopsis,
             "genero": genero,
             "duracion": duracion,
-            "audio_url": audio_url,
+            "duracion_segundos": duracion_seg_real,
+            "audio_url": audio_url_final,
+            "video_url": video_url_final,
             "portada_url": portada_url,
-            "mp3_size_bytes": os.path.getsize(final_mp3_path),
-            "webp_size_bytes": os.path.getsize(final_webp_path),
+            "mp3_size_bytes": os.path.getsize(final_mp3_path) if os.path.exists(final_mp3_path) else 0,
+            "mp4_size_bytes": os.path.getsize(final_mp4_path) if os.path.exists(final_mp4_path) else 0,
+            "webp_size_bytes": os.path.getsize(final_webp_path) if os.path.exists(final_webp_path) else 0,
             "fecha_publicacion": "__SERVER_TIMESTAMP__",
             "updatedAt": "__SERVER_TIMESTAMP__"
         }
@@ -3129,14 +3686,21 @@ def api_admin_aprobar_catalogo(project_id):
             bearer_token=auth_info["raw_token"]
         )
 
-        # 4. Actualizar estado_publicacion en el proyecto original del creador
-        if insumos["uid_creador"]:
+        # 4. Actualizar estado_publicacion y formulario guardado en el proyecto original del creador
+        if uid_creador_eff:
             try:
                 firestore_upsert_doc(
-                    f"usuarios/{insumos['uid_creador']}/proyectos/{safe_pid}",
+                    f"usuarios/{uid_creador_eff}/proyectos/{safe_pid}",
                     {
                         "estado_publicacion": "publicada",
-                        "audio_catalogo_url": audio_url,
+                        "tipo_medio_publicado": tipo_medio,
+                        "titulo_publicacion": titulo,
+                        "sinopsis_publicacion": sinopsis,
+                        "genero_publicacion": genero,
+                        "duracion_publicacion": duracion,
+                        "duracion_segundos": duracion_seg_real,
+                        "audio_catalogo_url": audio_url_final,
+                        "video_catalogo_url": video_url_final,
                         "portada_catalogo_url": portada_url,
                         "fecha_publicacion": "__SERVER_TIMESTAMP__"
                     },
@@ -3145,22 +3709,36 @@ def api_admin_aprobar_catalogo(project_id):
             except Exception as e_up_user:
                 print(f"[Aprobar Catálogo Warning] No se pudo actualizar proyecto del creador: {e_up_user}", flush=True)
 
-        # Actualizar meta local sin conservar archivos pesados
         meta = _leer_meta_catalogo(safe_pid)
-        meta["estado"] = "publicada"
-        meta["audio_url"] = audio_url
-        meta["portada_url"] = portada_url
-        meta["published_at"] = int(time.time())
+        meta.update({
+            "proyecto_id": safe_pid,
+            "uid_creador": uid_creador_eff,
+            "email_creador": email_creador_eff,
+            "titulo": titulo,
+            "sinopsis": sinopsis,
+            "genero": genero,
+            "duracion": duracion,
+            "duracion_segundos": duracion_seg_real,
+            "estado": "publicada",
+            "tipo_medio": tipo_medio,
+            "audio_url": audio_url_final,
+            "video_url": video_url_final,
+            "portada_url": portada_url,
+            "published_at": ts_now
+        })
         _guardar_meta_catalogo(safe_pid, meta)
 
+        fmt_label = "Video MP4 Audiodescrito" if tipo_medio == "video" else "Audio MP3 Ligero"
         return jsonify({
             "status": "success",
-            "message": f"'{titulo}' aprobada y publicada exitosamente en el catálogo (MP3 96k + WebP).",
+            "message": f"'{titulo}' publicada exitosamente en CineParaCiegos.com ({fmt_label} · {duracion}).",
             "proyecto_id": safe_pid,
-            "audio_url": audio_url,
-            "portada_url": portada_url,
-            "mp3_size_kb": round(os.path.getsize(final_mp3_path) / 1024.0, 1),
-            "webp_size_kb": round(os.path.getsize(final_webp_path) / 1024.0, 1)
+            "tipo_medio": tipo_medio,
+            "duracion": duracion,
+            "duracion_segundos": duracion_seg_real,
+            "audio_url": audio_url_final,
+            "video_url": video_url_final,
+            "portada_url": portada_url
         }), 200
 
     except PermissionError as pe:
@@ -3168,6 +3746,93 @@ def api_admin_aprobar_catalogo(project_id):
     except Exception as e:
         traceback.print_exc()
         return jsonify({"status": "error", "message": f"Error al aprobar y publicar: {str(e)}"}), 500
+
+
+@app.route('/api/admin/catalogo/<project_id>/quitar', methods=['POST', 'OPTIONS'])
+def api_admin_quitar_catalogo(project_id):
+    """
+    Quita una obra del catálogo público de CineParaCiegos.com (exclusivo Superadmin).
+    Si eliminar_definitivo == True, borra el registro y archivos del catálogo;
+    de lo contrario la marca con publicada=False, estado='retirada' conservando su formulario por si desea volver a agregarla.
+    """
+    if request.method == 'OPTIONS':
+        resp = Response()
+        resp.headers['Access-Control-Allow-Origin'] = '*'
+        resp.headers['Access-Control-Allow-Methods'] = 'POST, OPTIONS'
+        resp.headers['Access-Control-Allow-Headers'] = '*'
+        return resp
+
+    try:
+        auth_info = verificar_token_firebase_request()
+        if auth_info["email"] != ADMIN_EMAIL:
+            return jsonify({"status": "error", "message": "Acceso exclusivo para el Superadministrador."}), 403
+
+        safe_pid = _sanitizar_project_id(project_id)
+        body = (request.json if request.is_json else {}) or {}
+        eliminar_definitivo = bool(body.get("eliminar_definitivo", False))
+        insumos = _resolver_insumos_proyecto_catalogo(safe_pid, auth_info["raw_token"])
+
+        if eliminar_definitivo:
+            for ext in (".mp3", ".mp4", ".webp", "_preview.mp3", "_preview.webp", "_custom_ad.mp3"):
+                fp = os.path.join(CATALOGO_DIR, f"{safe_pid}{ext}")
+                if os.path.exists(fp):
+                    try:
+                        os.remove(fp)
+                    except Exception:
+                        pass
+            meta_p = _ruta_meta_catalogo(safe_pid)
+            if os.path.exists(meta_p):
+                try:
+                    os.remove(meta_p)
+                except Exception:
+                    pass
+            firestore_delete_doc(f"catalogo_peliculas/{safe_pid}", bearer_token=auth_info["raw_token"])
+            if insumos["uid_creador"]:
+                try:
+                    firestore_upsert_doc(
+                        f"usuarios/{insumos['uid_creador']}/proyectos/{safe_pid}",
+                        {"estado_publicacion": "no_publicada"},
+                        bearer_token=auth_info["raw_token"]
+                    )
+                except Exception:
+                    pass
+            return jsonify({"status": "success", "message": "Obra eliminada definitivamente del catálogo.", "proyecto_id": safe_pid}), 200
+
+        firestore_upsert_doc(
+            f"catalogo_peliculas/{safe_pid}",
+            {
+                "publicada": False,
+                "estado": "retirada",
+                "updatedAt": "__SERVER_TIMESTAMP__"
+            },
+            bearer_token=auth_info["raw_token"]
+        )
+
+        if insumos["uid_creador"]:
+            try:
+                firestore_upsert_doc(
+                    f"usuarios/{insumos['uid_creador']}/proyectos/{safe_pid}",
+                    {"estado_publicacion": "retirada"},
+                    bearer_token=auth_info["raw_token"]
+                )
+            except Exception:
+                pass
+
+        meta = _leer_meta_catalogo(safe_pid)
+        if meta:
+            meta["estado"] = "retirada"
+            _guardar_meta_catalogo(safe_pid, meta)
+
+        return jsonify({
+            "status": "success",
+            "message": "Obra retirada del catálogo público de CineParaCiegos.com.",
+            "proyecto_id": safe_pid
+        }), 200
+    except PermissionError as pe:
+        return jsonify({"status": "error", "message": str(pe)}), 401
+    except Exception as e:
+        traceback.print_exc()
+        return jsonify({"status": "error", "message": f"Error al quitar del catálogo: {str(e)}"}), 500
 
 
 @app.route('/api/admin/catalogo/<project_id>/rechazar', methods=['POST', 'OPTIONS'])
@@ -3242,11 +3907,164 @@ def api_admin_rechazar_catalogo(project_id):
         return jsonify({"status": "error", "message": f"Error al rechazar solicitud: {str(e)}"}), 500
 
 
+@app.route('/api/admin/catalogo/upload-directo-chunk', methods=['POST', 'OPTIONS'])
+def api_admin_upload_directo_chunk():
+    """
+    Subida directa por fragmentos (8 MB) al volumen persistente /app/catalogo en el VPS
+    para el panel de subida del Superadministrador en cineparaciegos.com (sin Firebase Storage).
+    Soporta .mp3, .wav (se convierte a .mp3), .mp4 (optimizado web +faststart) e imágenes de portada (.webp/.jpg/.png).
+    Autodetecta la duración real del audio o video en el servidor.
+    """
+    if request.method == 'OPTIONS':
+        resp = Response()
+        resp.headers['Access-Control-Allow-Origin'] = '*'
+        resp.headers['Access-Control-Allow-Methods'] = 'POST, OPTIONS'
+        resp.headers['Access-Control-Allow-Headers'] = '*'
+        return resp
+
+    try:
+        auth_info = verificar_token_firebase_request()
+        if auth_info["email"] != ADMIN_EMAIL:
+            return jsonify({"status": "error", "message": "Subida directa reservada exclusivamente al Superadministrador."}), 403
+
+        file_obj = request.files.get("file")
+        if not file_obj:
+            return jsonify({"status": "error", "message": "No se recibió archivo."}), 400
+
+        upload_id = _sanitizar_project_id(request.form.get("upload_id") or f"cpc_{int(time.time())}_{uuid.uuid4().hex[:6]}")
+        chunk_index = int(request.form.get("chunk_index", 0))
+        total_chunks = int(request.form.get("total_chunks", 1))
+        orig_filename = request.form.get("filename") or file_obj.filename or "media.mp3"
+        kind = (request.form.get("kind") or "media").strip().lower()  # "portada" o "media"
+
+        _, ext = os.path.splitext(orig_filename.lower())
+        if kind == "portada":
+            if ext not in (".webp", ".jpg", ".jpeg", ".png", ".avif"):
+                ext = ".webp"
+        else:
+            if ext not in (".mp3", ".wav", ".mp4"):
+                return jsonify({"status": "error", "message": "Formato multimedia no permitido. Usa .MP3, .WAV o .MP4."}), 400
+
+        os.makedirs(CATALOGO_DIR, exist_ok=True)
+        part_path = os.path.join(CATALOGO_DIR, f"{upload_id}_{kind}.part")
+        mode = "wb" if chunk_index == 0 else "ab"
+        with open(part_path, mode) as f_out:
+            file_obj.save(f_out)
+
+        if chunk_index < total_chunks - 1:
+            return jsonify({
+                "status": "success",
+                "completed": False,
+                "chunk_index": chunk_index,
+                "total_chunks": total_chunks,
+                "upload_id": upload_id
+            }), 200
+
+        ts_now = int(time.time())
+        if kind == "portada":
+            final_webp_name = f"{upload_id}.webp"
+            final_webp_path = os.path.join(CATALOGO_DIR, final_webp_name)
+            try:
+                optimizar_portada_a_webp(final_webp_path, image_str=part_path)
+            finally:
+                if os.path.exists(part_path):
+                    try:
+                        os.remove(part_path)
+                    except Exception:
+                        pass
+            return jsonify({
+                "status": "success",
+                "completed": True,
+                "upload_id": upload_id,
+                "portada_url": f"{PUBLIC_API_URL}/api/catalogo/media/{final_webp_name}?v={ts_now}"
+            }), 200
+
+        # kind == "media" (.mp3, .wav o .mp4)
+        raw_assembled = os.path.join(CATALOGO_DIR, f"{upload_id}_raw{ext}")
+        if os.path.exists(raw_assembled):
+            try:
+                os.remove(raw_assembled)
+            except Exception:
+                pass
+        os.replace(part_path, raw_assembled)
+
+        tipo_medio = "audio"
+        audio_url = ""
+        video_url = ""
+        auto_cover_url = ""
+        dur_seg = 0.0
+
+        if ext == ".mp4":
+            tipo_medio = "video"
+            final_mp4_name = f"{upload_id}.mp4"
+            final_mp4_path = os.path.join(CATALOGO_DIR, final_mp4_name)
+            optimizar_video_web(raw_assembled, max_duracion_seg=None)
+            os.replace(raw_assembled, final_mp4_path)
+            dur_seg = detectar_duracion_segundos(final_mp4_path)
+            video_url = f"{PUBLIC_API_URL}/api/catalogo/media/{final_mp4_name}?v={ts_now}"
+
+            # Extraer pista MP3 ligera complementaria y portada automática de respaldo
+            final_mp3_name = f"{upload_id}.mp3"
+            final_mp3_path = os.path.join(CATALOGO_DIR, final_mp3_name)
+            try:
+                convertir_audio_a_mp3_catalogo(final_mp4_path, final_mp3_path, bitrate="96k")
+                audio_url = f"{PUBLIC_API_URL}/api/catalogo/media/{final_mp3_name}?v={ts_now}"
+            except Exception:
+                pass
+
+            auto_cover_name = f"{upload_id}_autocover.webp"
+            auto_cover_path = os.path.join(CATALOGO_DIR, auto_cover_name)
+            try:
+                optimizar_portada_a_webp(auto_cover_path, fallback_video_path=final_mp4_path)
+                auto_cover_url = f"{PUBLIC_API_URL}/api/catalogo/media/{auto_cover_name}?v={ts_now}"
+            except Exception:
+                pass
+
+        elif ext == ".wav":
+            final_mp3_name = f"{upload_id}.mp3"
+            final_mp3_path = os.path.join(CATALOGO_DIR, final_mp3_name)
+            try:
+                dur_seg = convertir_audio_a_mp3_catalogo(raw_assembled, final_mp3_path, bitrate="128k")
+            finally:
+                if os.path.exists(raw_assembled):
+                    try:
+                        os.remove(raw_assembled)
+                    except Exception:
+                        pass
+            audio_url = f"{PUBLIC_API_URL}/api/catalogo/media/{final_mp3_name}?v={ts_now}"
+
+        else:  # .mp3
+            final_mp3_name = f"{upload_id}.mp3"
+            final_mp3_path = os.path.join(CATALOGO_DIR, final_mp3_name)
+            os.replace(raw_assembled, final_mp3_path)
+            dur_seg = detectar_duracion_segundos(final_mp3_path)
+            audio_url = f"{PUBLIC_API_URL}/api/catalogo/media/{final_mp3_name}?v={ts_now}"
+
+        dur_texto = formatear_duracion_humana_catalogo(dur_seg) or "Audio AD"
+        return jsonify({
+            "status": "success",
+            "completed": True,
+            "upload_id": upload_id,
+            "tipo_medio": tipo_medio,
+            "audio_url": audio_url,
+            "video_url": video_url,
+            "auto_cover_url": auto_cover_url,
+            "duracion_segundos": dur_seg,
+            "duracion": dur_texto
+        }), 200
+
+    except PermissionError as pe:
+        return jsonify({"status": "error", "message": str(pe)}), 401
+    except Exception as e:
+        traceback.print_exc()
+        return jsonify({"status": "error", "message": f"Error subiendo archivo al catálogo VPS: {str(e)}"}), 500
+
+
 @app.route('/api/catalogo/media/<path:filename>', methods=['GET', 'HEAD', 'OPTIONS'])
 def serve_catalogo_media(filename):
     """
-    3. Endpoint ligero para servir audios MP3 y portadas WebP desde /app/catalogo
-    con soporte nativo de HTTP 206 Partial Content (Byte-Range requests).
+    3. Endpoint ligero para servir videos MP4, audios MP3/WAV y portadas WebP desde /app/catalogo
+    con soporte nativo de HTTP 206 Partial Content (Byte-Range requests) para streaming fluido.
     """
     if request.method == 'OPTIONS':
         resp = Response()
@@ -3257,14 +4075,19 @@ def serve_catalogo_media(filename):
 
     safe_name = os.path.basename(filename)
     _, ext = os.path.splitext(safe_name.lower())
-    if ext not in ('.mp3', '.webp'):
+    if ext not in ('.mp3', '.wav', '.mp4', '.webp'):
         return jsonify({"status": "error", "message": "Tipo de medio no permitido."}), 403
 
-    full_path = os.path.join(CATALOGO_DIR, safe_name)
-    if not os.path.exists(full_path):
+    target_dir = None
+    for cand_dir in (CATALOGO_DIR, CATALOGO_VIDEOS_DIR):
+        if os.path.exists(os.path.join(cand_dir, safe_name)):
+            target_dir = cand_dir
+            break
+
+    if not target_dir:
         return jsonify({"status": "error", "message": "Archivo no encontrado en el catálogo."}), 404
 
-    resp = send_from_directory(CATALOGO_DIR, safe_name, conditional=True)
+    resp = send_from_directory(target_dir, safe_name, conditional=True)
     resp.headers['Access-Control-Allow-Origin'] = '*'
     resp.headers['Access-Control-Expose-Headers'] = 'Content-Range, Content-Length, Accept-Ranges'
     resp.headers['Accept-Ranges'] = 'bytes'

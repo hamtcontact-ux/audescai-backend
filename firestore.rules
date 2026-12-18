@@ -18,26 +18,34 @@ service cloud.firestore {
       return isAuthenticated() && request.auth.uid == uid;
     }
 
+    function isColaborador() {
+      return isAuthenticated() &&
+        exists(/databases/$(database)/documents/usuarios/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/usuarios/$(request.auth.uid)).data.role == "colaborador";
+    }
+
     // Configuración global de la plataforma (claves API de OpenAI y OpenRouter)
     // Exclusivo para el Superadministrador Supremo
     match /configuracion/{docId} {
       allow read, write: if isSuperAdmin();
     }
 
-    // Catálogo público de películas audiodescritas (solo audio MP3 ligero + portada WebP)
-    // Lectura pública únicamente si publicada == true; el Superadmin lee todas (incluyendo en_revision).
-    // Publicar/aprobar/rechazar/eliminar es EXCLUSIVO del Superadmin (o Firebase Admin SDK).
-    // Un creador con correo verificado solo puede registrar/actualizar su propia solicitud en estado "en_revision" y publicada == false.
+    // Catálogo público de películas audiodescritas (Audio MP3 o Video MP4 + portada WebP en /app/catalogo)
+    // Lectura pública únicamente si publicada == true; el Superadmin lee todas (incluyendo en_revision/retirada).
+    // Publicar/aprobar/quitar/eliminar es EXCLUSIVO del Superadmin (o Firebase Admin SDK).
+    // SOLO los usuarios con categoría 'colaborador' (con correo verificado) pueden enviar sus proyectos a revisión del Administrador.
     match /catalogo_peliculas/{projectId} {
       allow read: if resource.data.publicada == true || isSuperAdmin() || (isAuthenticated() && resource.data.uid_creador == request.auth.uid);
       allow create: if isSuperAdmin() || (
         isEmailVerified() &&
+        isColaborador() &&
         request.resource.data.uid_creador == request.auth.uid &&
         request.resource.data.publicada == false &&
         request.resource.data.estado == "en_revision"
       );
       allow update: if isSuperAdmin() || (
         isEmailVerified() &&
+        isColaborador() &&
         resource.data.uid_creador == request.auth.uid &&
         resource.data.publicada == false &&
         request.resource.data.uid_creador == request.auth.uid &&

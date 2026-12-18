@@ -466,6 +466,7 @@
                 </a>
                 <div class="h-6 w-px bg-white/10 mx-xs"></div>
                 <h1 class="font-title-lg text-title-lg text-on-surface tracking-tight"> Editor </h1>
+                <span id="admin-editing-owner-pill" class="hidden px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/15 text-amber-300 border border-amber-400/30 font-mono"></span>
             </div>
             <div class="flex items-center gap-md">
                 <button
@@ -484,11 +485,11 @@
                     </button>
                     <div class="relative flex items-center gap-2">
                         <button
-                            class="hidden sm:flex px-3.5 py-1.5 rounded-md bg-primary/15 hover:bg-primary/25 border border-primary/40 text-primary font-semibold text-xs sm:text-sm transition-colors items-center gap-1.5 shadow-sm"
+                            class="hidden px-3.5 py-1.5 rounded-md bg-primary/15 hover:bg-primary/25 border border-primary/40 text-primary font-semibold text-xs sm:text-sm transition-colors items-center gap-1.5 shadow-sm"
                             id="open-publish-modal-btn" type="button"
                             aria-haspopup="dialog" aria-controls="publish-review-modal">
                             <span class="material-symbols-outlined text-[18px]" id="publish-btn-icon">publish</span>
-                            <span id="publish-btn-label">Enviar a revisar para publicar</span>
+                            <span id="publish-btn-label">Enviar al Administrador</span>
                         </button>
                         <button
                             class="px-4 py-1.5 rounded-md border border-outline-variant bg-surface text-on-surface font-semibold text-sm hover:bg-surface-container-high transition-colors flex items-center gap-2"
@@ -499,10 +500,10 @@
                         <div class="hidden absolute right-0 top-full mt-2 w-72 bg-surface-container border border-white/10 rounded-xl shadow-2xl z-[100] py-1.5 backdrop-blur-md"
                             id="export-dropdown">
                             <button
-                                class="w-full text-left px-4 py-3 text-sm text-primary font-semibold hover:bg-white/5 transition-colors flex items-center gap-2 border-b border-white/5"
+                                class="hidden w-full text-left px-4 py-3 text-sm text-primary font-semibold hover:bg-white/5 transition-colors items-center gap-2 border-b border-white/5"
                                 id="export-publish-menu-btn" type="button">
                                 <span class="material-symbols-outlined text-primary text-[18px]">publish</span>
-                                Enviar a revisar para publicar
+                                <span id="export-publish-menu-label">Enviar al Administrador</span>
                             </button>
                             <button
                                 class="w-full text-left px-4 py-3 text-sm text-on-surface hover:bg-white/5 transition-colors flex items-center gap-2"
@@ -1074,85 +1075,118 @@
         </div>
     </div>
 
-    <!-- MODAL ACCESIBLE: ENVIAR A REVISAR PARA PUBLICAR EN CATÁLOGO -->
+    <!-- MODAL ACCESIBLE: FORMULARIO GUARDADO DE CATÁLOGO CINEPARACIEGOS.COM -->
     <div id="publish-review-modal" role="dialog" aria-modal="true" aria-labelledby="publish-modal-title"
         aria-describedby="publish-modal-desc"
         class="fixed inset-0 z-[120] hidden opacity-0 transition-opacity duration-200 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
-        <div class="bg-surface-container w-full max-w-lg rounded-2xl border border-white/15 shadow-2xl overflow-hidden max-h-[92vh] flex flex-col">
+        <div class="bg-surface-container w-full max-w-xl rounded-2xl border border-white/15 shadow-2xl overflow-hidden max-h-[92vh] flex flex-col">
             <div class="flex items-center justify-between px-5 py-4 border-b border-white/10 bg-surface-container-low/60">
                 <div class="flex items-center gap-2.5">
-                    <div class="w-9 h-9 rounded-xl bg-primary/15 border border-primary/30 flex items-center justify-center text-primary">
-                        <span class="material-symbols-outlined text-[20px]">publish</span>
+                    <div class="w-9 h-9 rounded-xl bg-primary/15 border border-primary/30 flex items-center justify-center text-lg">
+                        🎬
                     </div>
                     <div>
-                        <h2 id="publish-modal-title" class="text-base font-bold text-white">Enviar a revisar para publicar</h2>
-                        <p id="publish-modal-desc" class="text-[11px] text-on-surface-variant">Se publicará únicamente el audio audiodescrito en MP3 ligero + portada WebP.</p>
+                        <h2 id="publish-modal-title" class="text-base font-bold text-white">Subir película al catálogo</h2>
+                        <p id="publish-modal-desc" class="text-[11px] text-emerald-400 font-medium">Duración autodetectada del proyecto</p>
                     </div>
                 </div>
                 <button type="button" id="close-publish-modal-btn" aria-label="Cerrar ventana de publicación"
                     class="p-1.5 rounded-lg text-on-surface-variant hover:text-white hover:bg-white/10 transition-colors">
-                    <span class="material-symbols-outlined text-[20px]">close</span>
+                    ✕
                 </button>
             </div>
 
-            <form id="publish-review-form" class="p-5 space-y-4 overflow-y-auto">
+            <form id="publish-review-form" class="p-5 space-y-4 overflow-y-auto text-xs">
                 <div id="publish-current-status-banner" class="hidden p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs flex items-center gap-2">
                     <span class="material-symbols-outlined text-[18px] shrink-0">hourglass_top</span>
                     <span id="publish-current-status-text">Este proyecto ya se encuentra en revisión. Puedes actualizar sus datos si lo necesitas.</span>
                 </div>
 
-                <div>
-                    <label for="publish-titulo-input" class="block text-xs font-semibold text-white mb-1">Título de la obra <span class="text-red-400">*</span></label>
-                    <input id="publish-titulo-input" name="titulo" type="text" required maxlength="140"
-                        placeholder="Ej: El viaje silencioso"
-                        class="w-full bg-surface-container-high border border-white/10 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder-zinc-500 focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary" />
-                </div>
-
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                        <label for="publish-genero-select" class="block text-xs font-semibold text-white mb-1">Género <span class="text-red-400">*</span></label>
-                        <select id="publish-genero-select" name="genero" required
-                            class="w-full bg-surface-container-high border border-white/10 rounded-xl px-3 py-2.5 text-sm text-white focus:outline-none focus:border-primary">
-                            <option value="Drama">Drama</option>
-                            <option value="Terror">Terror</option>
-                            <option value="Comedia">Comedia</option>
-                            <option value="Documental">Documental</option>
-                            <option value="Cortometraje" selected>Cortometraje</option>
-                            <option value="Acción">Acción</option>
-                            <option value="Ciencia Ficción">Ciencia Ficción</option>
-                            <option value="Suspenso">Suspenso</option>
-                            <option value="Animación">Animación</option>
-                            <option value="Educativo">Educativo</option>
-                        </select>
+                        <label for="publish-titulo-input" class="block font-semibold text-white mb-1">Título de la obra <span class="text-red-400">*</span></label>
+                        <input id="publish-titulo-input" name="titulo" type="text" required maxlength="140"
+                            placeholder="Ej: El viaje silencioso"
+                            class="w-full bg-surface-container-high border border-white/10 rounded-xl px-3.5 py-2.5 text-white placeholder-zinc-500 focus:outline-none focus:border-primary" />
                     </div>
                     <div>
-                        <label for="publish-duracion-input" class="block text-xs font-semibold text-white mb-1">Duración</label>
-                        <input id="publish-duracion-input" name="duracion" type="text" readonly
-                            placeholder="00:00"
-                            class="w-full bg-surface-container-high/60 border border-white/10 rounded-xl px-3.5 py-2.5 text-sm text-zinc-300 font-mono cursor-default" />
+                        <label for="publish-genero-select" class="block font-semibold text-white mb-1">Género <span class="text-red-400">*</span></label>
+                        <input id="publish-genero-select" name="genero" list="editor-generos-list" required value="Cortometraje"
+                            placeholder="Drama, Acción, Cortometraje..."
+                            class="w-full bg-surface-container-high border border-white/10 rounded-xl px-3 py-2.5 text-white focus:outline-none focus:border-primary" />
+                        <datalist id="editor-generos-list">
+                            <option value="Drama"></option>
+                            <option value="Terror"></option>
+                            <option value="Comedia"></option>
+                            <option value="Documental"></option>
+                            <option value="Cortometraje"></option>
+                            <option value="Acción"></option>
+                            <option value="Ciencia Ficción"></option>
+                            <option value="Suspenso"></option>
+                            <option value="Animación"></option>
+                            <option value="Romance"></option>
+                        </datalist>
+                    </div>
+                </div>
+                <input id="publish-duracion-input" name="duracion" type="hidden" value="" />
+
+                <div>
+                    <label for="publish-sinopsis-input" class="block font-semibold text-white mb-1">Sinopsis accesible <span class="text-red-400">*</span></label>
+                    <textarea id="publish-sinopsis-input" name="sinopsis" rows="3" required maxlength="1200"
+                        placeholder="Describe brevemente la trama o contenido accesible de la obra..."
+                        class="w-full bg-surface-container-high border border-white/10 rounded-xl p-3 text-white placeholder-zinc-500 focus:outline-none focus:border-primary resize-none"></textarea>
+                </div>
+
+                <!-- Opción exclusiva del Administrador: Solo Audio MP3 o Video MP4 Completo -->
+                <div id="editor-admin-format-box" class="hidden p-3.5 rounded-xl bg-primary/10 border border-primary/30 space-y-2">
+                    <p class="font-bold text-white">Formato a publicar en CineParaCiegos.com (Administrador):</p>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <label class="flex items-center gap-2 p-2.5 rounded-xl bg-black/30 border border-white/10 cursor-pointer">
+                            <input type="radio" name="editor_admin_formato" id="editor-fmt-audio" value="audio" checked />
+                            <span><strong>Solo Audio (.MP3)</strong> · Ligero 96k</span>
+                        </label>
+                        <label class="flex items-center gap-2 p-2.5 rounded-xl bg-black/30 border border-white/10 cursor-pointer">
+                            <input type="radio" name="editor_admin_formato" id="editor-fmt-video" value="video" />
+                            <span><strong>Video Completo (.MP4)</strong> · Streaming</span>
+                        </label>
                     </div>
                 </div>
 
-                <div>
-                    <label for="publish-sinopsis-input" class="block text-xs font-semibold text-white mb-1">Sinopsis accesible <span class="text-red-400">*</span></label>
-                    <textarea id="publish-sinopsis-input" name="sinopsis" rows="3" required maxlength="1200"
-                        placeholder="Describe brevemente la trama o contenido para los oyentes del catálogo..."
-                        class="w-full bg-surface-container-high border border-white/10 rounded-xl p-3 text-sm text-white placeholder-zinc-500 focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary resize-none"></textarea>
-                </div>
-
-                <div>
-                    <label for="publish-portada-input" class="block text-xs font-semibold text-white mb-1">Portada personalizada <span class="text-zinc-400 font-normal">(opcional · se optimizará a WebP ligero)</span></label>
+                <div class="p-3.5 rounded-xl bg-white/[0.03] border border-dashed border-white/15 space-y-2">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <label for="publish-portada-input" class="font-semibold text-white">Portada (WebP) *</label>
+                        <span class="px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 text-[10px] font-bold">Convierte JPG/PNG a WebP automáticamente</span>
+                    </div>
                     <div class="flex items-center gap-3">
                         <div class="w-20 h-14 rounded-lg bg-black/50 border border-white/10 overflow-hidden shrink-0 flex items-center justify-center">
                             <img id="publish-portada-preview" alt="Vista previa de portada" class="hidden w-full h-full object-cover" />
                             <span id="publish-portada-placeholder" class="material-symbols-outlined text-zinc-500 text-[22px]">image</span>
                         </div>
-                        <div class="flex-1 min-w-0">
-                            <input id="publish-portada-input" name="portada" type="file" accept="image/png,image/jpeg,image/webp"
-                                class="block w-full text-xs text-zinc-300 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-primary/20 file:text-primary hover:file:bg-primary/30 cursor-pointer" />
-                            <p class="text-[10px] text-zinc-400 mt-1">Si no subes ninguna, se usará un fotograma del proyecto automáticamente.</p>
-                        </div>
+                        <input id="publish-portada-input" name="portada" type="file" accept="image/webp,image/png,image/jpeg,image/avif"
+                            class="block w-full text-xs text-zinc-300 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-primary/20 file:text-primary hover:file:bg-primary/30 cursor-pointer" />
                     </div>
+                    <input id="publish-portada-url-input" type="url" placeholder="O pega la URL directa de la portada WebP"
+                        class="w-full bg-surface-container-high border border-white/10 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-primary" />
+                </div>
+
+                <div class="p-3.5 rounded-xl bg-white/[0.03] border border-dashed border-white/15 space-y-2">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <label for="publish-audio-file-input" id="publish-audio-label" class="font-semibold text-white">Audio Audiodescrito (.MP3 .wav) *</label>
+                        <span class="text-[10px] text-emerald-400 font-semibold">Por defecto usa la mezcla audiodescrita de este editor</span>
+                    </div>
+                    <input id="publish-audio-file-input" type="file" accept=".mp3,.wav,audio/mpeg,audio/wav"
+                        class="block w-full text-xs text-zinc-300 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-surface-container-highest file:text-white hover:file:bg-primary cursor-pointer" />
+                    <input id="publish-audio-url-input" type="url" placeholder="O pega la URL directa del archivo MP3 (opcional)"
+                        class="w-full bg-surface-container-high border border-white/10 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-primary" />
+                </div>
+
+                <div id="publish-rights-box" class="p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30">
+                    <label class="flex items-start gap-2.5 cursor-pointer">
+                        <input id="publish-rights-checkbox" type="checkbox" class="mt-0.5 rounded border-emerald-400/50 text-emerald-500 focus:ring-emerald-500" />
+                        <span class="text-[11px] text-zinc-200 leading-relaxed">
+                            <strong>Declaración de autoría y derechos:</strong> Confirmo que soy autor independiente o cuento con los derechos legales de esta obra y la envío a revisión del <strong>Editor Administrador</strong> para su publicación en <strong>cineparaciegos.com</strong>.
+                        </span>
+                    </label>
                 </div>
 
                 <div class="pt-3 border-t border-white/10 flex justify-end gap-2.5">
@@ -1162,8 +1196,8 @@
                     </button>
                     <button type="submit" id="submit-publish-review-btn"
                         class="px-5 py-2.5 rounded-xl bg-primary hover:bg-primary/90 text-on-primary text-xs font-bold transition-all flex items-center gap-1.5 shadow-lg">
-                        <span class="material-symbols-outlined text-[16px]">send</span>
-                        <span>Enviar a revisión</span>
+                        <span class="material-symbols-outlined text-[16px]">publish</span>
+                        <span id="submit-publish-btn-text">Enviar al Administrador</span>
                     </button>
                 </div>
             </form>
@@ -1212,8 +1246,18 @@
             // --- TRUCO PRO: ROMPER CACHÉ DEL VIDEO (CACHE BUSTING) ---
             const urlParams = new URLSearchParams(window.location.search);
             const id_proyecto = urlParams.get('project');
+            const owner_uid_param = urlParams.get('owner');
+            let currentEditorUserRole = 'free';
 
-            // Auth check con protección estricta de correo verificado
+            function getTargetOwnerUid() {
+                const u = auth.currentUser;
+                if (!u) return null;
+                const isSuper = (u.email || '').toLowerCase().trim() === 'editor.online.latam@gmail.com';
+                if (isSuper && owner_uid_param) return owner_uid_param;
+                return u.uid;
+            }
+
+            // Auth check con protección estricta de correo verificado y detección de Colaborador / Superadmin
             auth.onAuthStateChanged(async (user) => {
                 if (!user) {
                     window.location.href = 'index.html';
@@ -1225,6 +1269,42 @@
                     if (!user.emailVerified && !isSuperAdmin) {
                         window.location.href = 'dashboard.html';
                         return;
+                    }
+                    if (isSuperAdmin) {
+                        currentEditorUserRole = 'admin';
+                    } else {
+                        const uSnap = await db.collection('usuarios').doc(user.uid).get();
+                        currentEditorUserRole = (uSnap.exists && uSnap.data()?.role) ? uSnap.data().role : 'free';
+                    }
+
+                    // Mostrar botón de Catálogo CineParaCiegos SOLO si es Colaborador o Superadministrador
+                    const canPublishCatalog = (currentEditorUserRole === 'colaborador' || currentEditorUserRole === 'admin');
+                    const openPubBtnEl = document.getElementById('open-publish-modal-btn');
+                    const menuPubBtnEl = document.getElementById('export-publish-menu-btn');
+                    const menuPubLblEl = document.getElementById('export-publish-menu-label');
+                    if (openPubBtnEl) {
+                        openPubBtnEl.classList.toggle('sm:flex', canPublishCatalog);
+                        openPubBtnEl.classList.toggle('hidden', !canPublishCatalog);
+                    }
+                    if (menuPubBtnEl) {
+                        menuPubBtnEl.classList.toggle('flex', canPublishCatalog);
+                        menuPubBtnEl.classList.toggle('hidden', !canPublishCatalog);
+                    }
+                    if (menuPubLblEl) {
+                        menuPubLblEl.textContent = isSuperAdmin ? 'Publicar en CineParaCiegos.com' : 'Enviar al Administrador';
+                    }
+
+                    // Si el Superadmin abrió el proyecto de un Colaborador, mostrar etiqueta informativa en cabecera
+                    const ownerPill = document.getElementById('admin-editing-owner-pill');
+                    if (isSuperAdmin && owner_uid_param && owner_uid_param !== user.uid && ownerPill) {
+                        try {
+                            const owSnap = await db.collection('usuarios').doc(owner_uid_param).get();
+                            const owEmail = owSnap.exists ? (owSnap.data()?.email || owner_uid_param) : owner_uid_param;
+                            ownerPill.textContent = `Colaborador: ${owEmail}`;
+                        } catch (_) {
+                            ownerPill.textContent = `Colaborador: ${owner_uid_param}`;
+                        }
+                        ownerPill.classList.remove('hidden');
                     }
                 } catch (_) {}
                 loadInitialData();
@@ -1535,7 +1615,7 @@
             }
 
             async function loadInitialData() {
-                const uid = auth.currentUser?.uid;
+                const uid = getTargetOwnerUid();
                 if (!uid || !id_proyecto) {
                     // Si aún no está definido el uid, dejamos que el listener onAuthStateChanged vuelva a intentar silenciosamente
                     return;
@@ -1624,7 +1704,7 @@
             }
 
             async function persistData() {
-                const uid = auth.currentUser?.uid;
+                const uid = getTargetOwnerUid();
                 if (!uid || !id_proyecto) return;
                 try {
                     const blocksRef = db.collection('usuarios').doc(uid).collection('proyectos').doc(id_proyecto).collection('bloques');
@@ -1672,7 +1752,7 @@
             }
 
             async function crearCopiaSeguridad() {
-                const uid = auth.currentUser?.uid;
+                const uid = getTargetOwnerUid();
                 if (!uid || !id_proyecto) return;
                 try {
                     const backupsRef = db.collection('usuarios').doc(uid).collection('proyectos').doc(id_proyecto).collection('copias_seguridad');
@@ -3265,7 +3345,7 @@
                     return;
                 }
 
-                const uid = auth.currentUser?.uid;
+                const uid = getTargetOwnerUid();
                 if (!uid || !id_proyecto) {
                     showToast('Error de sesión o proyecto no identificado.', 'error');
                     return;
@@ -3369,7 +3449,7 @@
             //  CONEXIÓN DE RENDER Y PERSISTENCIA A FLASK
             // ═══════════════════════════════════════════════════════════
             renderBtn.addEventListener('click', async () => {
-                const uid = auth.currentUser?.uid;
+                const uid = getTargetOwnerUid();
 
                 mainVideo.pause();
                 stopAllAudioPool();
@@ -3731,16 +3811,22 @@
 
             window._syncPublishButtonUI = function (estadoPub) {
                 if (!openPublishBtn || !publishBtnLabel || !publishBtnIcon) return;
+                const canPub = (currentEditorUserRole === 'colaborador' || currentEditorUserRole === 'admin');
+                if (!canPub) {
+                    openPublishBtn.className = 'hidden';
+                    return;
+                }
+                const isSuper = currentEditorUserRole === 'admin';
                 if (estadoPub === 'publicada') {
-                    publishBtnLabel.textContent = 'Publicado en Catálogo';
+                    publishBtnLabel.textContent = isSuper ? 'Editar en CineParaCiegos' : 'Publicado en Catálogo';
                     publishBtnIcon.textContent = 'verified';
                     openPublishBtn.className = 'hidden sm:flex px-3.5 py-1.5 rounded-md bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-400 font-semibold text-xs sm:text-sm transition-colors items-center gap-1.5 shadow-sm';
                 } else if (estadoPub === 'en_revision') {
-                    publishBtnLabel.textContent = 'En revisión';
-                    publishBtnIcon.textContent = 'hourglass_top';
+                    publishBtnLabel.textContent = isSuper ? 'Aprobar / Publicar' : 'En revisión';
+                    publishBtnIcon.textContent = isSuper ? 'fact_check' : 'hourglass_top';
                     openPublishBtn.className = 'hidden sm:flex px-3.5 py-1.5 rounded-md bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-300 font-semibold text-xs sm:text-sm transition-colors items-center gap-1.5 shadow-sm';
                 } else {
-                    publishBtnLabel.textContent = 'Enviar a revisar para publicar';
+                    publishBtnLabel.textContent = isSuper ? 'Publicar en CineParaCiegos' : 'Enviar al Administrador';
                     publishBtnIcon.textContent = 'publish';
                     openPublishBtn.className = 'hidden sm:flex px-3.5 py-1.5 rounded-md bg-primary/15 hover:bg-primary/25 border border-primary/40 text-primary font-semibold text-xs sm:text-sm transition-colors items-center gap-1.5 shadow-sm';
                 }
@@ -3749,43 +3835,91 @@
             function openPublishReviewModal() {
                 exportDropdown?.classList.add('hidden');
                 if (!auth.currentUser) {
-                    showToast('Debes iniciar sesión para enviar a revisión.', 'error');
+                    showToast('Debes iniciar sesión.', 'error');
                     return;
                 }
-                if (!blocks.length) {
-                    showToast('Añade al menos un bloque de audiodescripción antes de publicar.', 'warn');
+                const isSuper = currentEditorUserRole === 'admin';
+                if (!isSuper && currentEditorUserRole !== 'colaborador') {
+                    showToast('Solo los Colaboradores autorizados pueden enviar obras al catálogo.', 'warn');
+                    return;
+                }
+                if (!blocks.length && !isSuper) {
+                    showToast('Añade al menos un bloque de audiodescripción antes de enviar.', 'warn');
                     return;
                 }
 
                 const meta = window._currentProjectMeta || {};
-                if (publishTituloInput && !publishTituloInput.value) {
+                const portadaUrlInp = document.getElementById('publish-portada-url-input');
+                const audioUrlInp = document.getElementById('publish-audio-url-input');
+                const audioFileInp = document.getElementById('publish-audio-file-input');
+                const audioLabelEl = document.getElementById('publish-audio-label');
+                const adminFmtBox = document.getElementById('editor-admin-format-box');
+                const rightsBox = document.getElementById('publish-rights-box');
+                const rightsChk = document.getElementById('publish-rights-checkbox');
+                const submitTxt = document.getElementById('submit-publish-btn-text');
+                const descEl = document.getElementById('publish-modal-desc');
+
+                if (publishTituloInput) {
                     publishTituloInput.value = meta.titulo_publicacion || meta.name || document.querySelector('header h1')?.textContent?.trim() || '';
                 }
-                if (publishSinopsisInput && !publishSinopsisInput.value && meta.sinopsis_publicacion) {
-                    publishSinopsisInput.value = meta.sinopsis_publicacion;
+                if (publishSinopsisInput) {
+                    publishSinopsisInput.value = meta.sinopsis_publicacion || '';
                 }
-                if (publishGeneroSelect && meta.genero_publicacion) {
-                    publishGeneroSelect.value = meta.genero_publicacion;
+                if (publishGeneroSelect) {
+                    publishGeneroSelect.value = meta.genero_publicacion || 'Cortometraje';
                 }
-                if (publishDuracionInput) {
-                    const dur = (mainVideo.duration && isFinite(mainVideo.duration))
-                        ? mainVideo.duration
-                        : (blocks.length ? Math.max(...blocks.map(b => Number(b.end || 0))) : 0);
-                    publishDuracionInput.value = formatPublishDuration(dur);
+                if (portadaUrlInp) {
+                    portadaUrlInp.value = meta.portada_publicacion_url || '';
+                }
+                if (audioUrlInp) {
+                    audioUrlInp.value = meta.audio_publicacion_url || '';
                 }
 
-                if (meta.thumbnailUrl && (!publishPortadaInput?.files || !publishPortadaInput.files.length)) {
-                    publishPortadaPreview.src = meta.thumbnailUrl;
+                const dur = (mainVideo.duration && isFinite(mainVideo.duration))
+                    ? mainVideo.duration
+                    : (blocks.length ? Math.max(...blocks.map(b => Number(b.end || 0))) : 0);
+                const durFormatted = formatPublishDuration(dur);
+                if (publishDuracionInput) publishDuracionInput.value = durFormatted;
+                if (descEl) descEl.textContent = dur > 0 ? `Duración autodetectada: ${durFormatted}` : 'Duración autodetectada del proyecto';
+
+                if (isSuper) {
+                    adminFmtBox?.classList.remove('hidden');
+                    rightsBox?.classList.add('hidden');
+                    if (rightsChk) rightsChk.required = false;
+                    if (audioFileInp) audioFileInp.accept = '.mp3,.wav,.mp4,audio/mpeg,audio/wav,video/mp4';
+                    if (audioLabelEl) audioLabelEl.textContent = 'Audio Audiodescrito (.MP3 .wav .mp4) *';
+                    if (submitTxt) submitTxt.textContent = 'Publicar en CineParaCiegos.com';
+                    const fVid = document.getElementById('editor-fmt-video');
+                    const fAud = document.getElementById('editor-fmt-audio');
+                    if (meta.tipo_medio_publicado === 'video' && fVid) fVid.checked = true;
+                    else if (fAud) fAud.checked = true;
+                } else {
+                    adminFmtBox?.classList.add('hidden');
+                    rightsBox?.classList.remove('hidden');
+                    if (rightsChk) {
+                        rightsChk.required = true;
+                        rightsChk.checked = Boolean(meta.acepta_derechos_autor);
+                    }
+                    if (audioFileInp) audioFileInp.accept = '.mp3,.wav,audio/mpeg,audio/wav';
+                    if (audioLabelEl) audioLabelEl.textContent = 'Audio Audiodescrito (.MP3 .wav) *';
+                    if (submitTxt) submitTxt.textContent = 'Enviar al Administrador';
+                }
+
+                const coverCandidate = meta.portada_publicacion_url || meta.thumbnailUrl || '';
+                if (coverCandidate && (!publishPortadaInput?.files || !publishPortadaInput.files.length)) {
+                    publishPortadaPreview.src = coverCandidate;
                     publishPortadaPreview.classList.remove('hidden');
                     publishPortadaPlaceholder.classList.add('hidden');
                 }
 
                 if (publishStatusBanner && publishStatusText) {
                     if (meta.estado_publicacion === 'en_revision') {
-                        publishStatusText.textContent = 'Este proyecto ya está en revisión por el Superadministrador. Puedes reenviar si deseas actualizar los datos.';
+                        publishStatusText.textContent = isSuper
+                            ? 'Obra enviada por Colaborador lista para publicar en CineParaCiegos.com.'
+                            : 'Este proyecto ya está en revisión por el Administrador. Puedes actualizar su formulario si lo deseas.';
                         publishStatusBanner.classList.remove('hidden');
                     } else if (meta.estado_publicacion === 'publicada') {
-                        publishStatusText.textContent = 'Esta obra ya fue aprobada y publicada en el catálogo.';
+                        publishStatusText.textContent = 'Esta obra ya se encuentra publicada en CineParaCiegos.com.';
                         publishStatusBanner.classList.remove('hidden');
                     } else {
                         publishStatusBanner.classList.add('hidden');
@@ -3843,22 +3977,31 @@
 
                 const titulo = (publishTituloInput.value || '').trim();
                 const sinopsis = (publishSinopsisInput.value || '').trim();
-                const genero = publishGeneroSelect.value || 'Cortometraje';
-                const duracion = publishDuracionInput.value || '00:00';
+                const genero = (publishGeneroSelect.value || 'Cortometraje').trim();
+                const duracion = publishDuracionInput.value || '';
+                const portadaUrlVal = (document.getElementById('publish-portada-url-input')?.value || '').trim();
+                const audioUrlVal = (document.getElementById('publish-audio-url-input')?.value || '').trim();
+                const audioFileVal = document.getElementById('publish-audio-file-input')?.files?.[0];
+                const rightsChk = document.getElementById('publish-rights-checkbox');
 
-                if (!titulo || !sinopsis) {
-                    showToast('Completa el título y la sinopsis.', 'warn');
+                if (!titulo || !genero || !sinopsis) {
+                    showToast('Completa Título, Género y Sinopsis accesible.', 'warn');
+                    return;
+                }
+                if (!isSuper && rightsChk && !rightsChk.checked) {
+                    showToast('Debes confirmar la declaración de autoría y derechos.', 'warn');
                     return;
                 }
 
                 submitPublishBtn.disabled = true;
                 const origBtnHtml = submitPublishBtn.innerHTML;
-                submitPublishBtn.innerHTML = '<span class="material-symbols-outlined text-[16px] animate-spin">progress_activity</span><span>Enviando...</span>';
+                submitPublishBtn.innerHTML = `<span class="material-symbols-outlined text-[16px] animate-spin">progress_activity</span><span>${isSuper ? 'Publicando...' : 'Enviando...'}</span>`;
 
                 try {
                     await persistData();
                     const idToken = await user.getIdToken(true);
                     const meta = window._currentProjectMeta || {};
+                    const targetUid = getTargetOwnerUid();
 
                     const fd = new FormData();
                     fd.append('titulo', titulo);
@@ -3868,6 +4011,9 @@
                     fd.append('video_url', meta.video_url || mainVideo.src || '');
                     fd.append('thumbnail_url', meta.thumbnailUrl || '');
                     fd.append('ad_volume', String(getEffectiveAiVolume()));
+                    if (targetUid) fd.append('owner_uid', targetUid);
+                    if (portadaUrlVal) fd.append('portada_url', portadaUrlVal);
+                    if (audioUrlVal) fd.append(isSuper ? 'media_url' : 'audio_url', audioUrlVal);
                     fd.append('bloques_json', JSON.stringify(blocks.map(b => ({
                         id: b.id,
                         start: Number(b.start || 0),
@@ -3880,8 +4026,21 @@
                     if (publishPortadaInput?.files?.[0]) {
                         fd.append('portada', publishPortadaInput.files[0]);
                     }
+                    if (audioFileVal) {
+                        fd.append(isSuper ? 'media_file' : 'audio_file', audioFileVal);
+                    }
 
-                    const res = await fetch(`${FLASK_API}/api/proyectos/${encodeURIComponent(id_proyecto)}/solicitar-publicacion`, {
+                    let endpoint = '';
+                    if (isSuper) {
+                        const fmtSel = document.querySelector('input[name="editor_admin_formato"]:checked')?.value || 'audio';
+                        fd.append('formato_publicacion', fmtSel);
+                        endpoint = `${FLASK_API}/api/admin/catalogo/${encodeURIComponent(id_proyecto)}/aprobar`;
+                    } else {
+                        fd.append('acepta_derechos', 'true');
+                        endpoint = `${FLASK_API}/api/proyectos/${encodeURIComponent(id_proyecto)}/solicitar-publicacion`;
+                    }
+
+                    const res = await fetch(endpoint, {
                         method: 'POST',
                         headers: {
                             'Authorization': `Bearer ${idToken}`
@@ -3894,19 +4053,21 @@
                         throw new Error(resData.message || `Error del servidor (${res.status})`);
                     }
 
+                    const nextEst = isSuper ? 'publicada' : 'en_revision';
                     window._currentProjectMeta = {
                         ...(window._currentProjectMeta || {}),
-                        estado_publicacion: 'en_revision',
+                        estado_publicacion: nextEst,
                         titulo_publicacion: titulo,
                         sinopsis_publicacion: sinopsis,
-                        genero_publicacion: genero
+                        genero_publicacion: genero,
+                        acepta_derechos_autor: true
                     };
-                    window._syncPublishButtonUI('en_revision');
+                    window._syncPublishButtonUI(nextEst);
                     closePublishReviewModal();
-                    showToast('¡Enviado a revisión! El administrador revisará tu audiodescripción para publicarla.', 'success');
+                    showToast(resData.message || (isSuper ? '¡Publicado en CineParaCiegos.com!' : '¡Enviado al Administrador para revisión!'), 'success');
                 } catch (err) {
                     console.error('[Publicación Error]:', err);
-                    showToast(err.message || 'No se pudo enviar la solicitud de publicación.', 'error');
+                    showToast(err.message || 'No se pudo procesar la publicación.', 'error');
                 } finally {
                     submitPublishBtn.disabled = false;
                     submitPublishBtn.innerHTML = origBtnHtml;

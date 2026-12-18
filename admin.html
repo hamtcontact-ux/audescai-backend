@@ -188,17 +188,17 @@
                 </button>
             </div>
 
-            <!-- VISTA 2: COLA DE PUBLICACIÓN DEL CATÁLOGO (MP3 LIGERO + PORTADA WEBP) -->
+            <!-- VISTA 2: VIDEOS DE COLABORADORES Y CATÁLOGO CINEPARACIEGOS.COM -->
             <div id="admin-view-catalogo" role="tabpanel" aria-labelledby="admin-tab-catalogo" class="hidden space-y-8">
                 <section class="glass-panel rounded-2xl p-6 border border-white/10 space-y-5">
                     <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-white/10">
                         <div>
                             <div class="flex items-center gap-2">
                                 <span class="material-symbols-outlined text-primary text-[22px]">fact_check</span>
-                                <h2 class="text-lg font-bold text-white">Cola de publicación (Solicitudes en revisión)</h2>
+                                <h2 class="text-lg font-bold text-white">Videos enviados por Colaboradores (Revisión)</h2>
                             </div>
                             <p class="text-xs text-muted-foreground mt-1">
-                                Al aprobar, el servidor extrae únicamente el audio con audiodescripción en <strong>MP3 ligero (96 kbps)</strong> y la portada en <strong>WebP (~100–200 KB)</strong> dentro de <code>/app/catalogo</code>.
+                                Revisa el video en el <strong>Editor</strong> o pulsa <strong>Agregar a CineParaCiegos.com</strong> para abrir su formulario guardado y elegir si publicarlo como <strong>Video .MP4</strong> o <strong>Solo Audio .MP3</strong> en <code>/app/catalogo</code>.
                             </p>
                         </div>
                         <span id="queue-pending-summary" class="px-3 py-1.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs font-bold shrink-0">
@@ -206,8 +206,8 @@
                         </span>
                     </div>
 
-                    <div id="catalogo-pending-list" class="space-y-4">
-                        <div class="p-8 text-center text-xs text-zinc-400">Cargando solicitudes en revisión...</div>
+                    <div id="catalogo-pending-list" class="space-y-3">
+                        <div class="p-8 text-center text-xs text-zinc-400">Cargando videos de colaboradores...</div>
                     </div>
                 </section>
 
@@ -215,12 +215,12 @@
                     <div class="flex items-center justify-between pb-3 border-b border-white/10">
                         <div class="flex items-center gap-2">
                             <span class="material-symbols-outlined text-emerald-400 text-[20px]">verified</span>
-                            <h3 class="text-base font-bold text-white">Catálogo publicado (`catalogo_peliculas`)</h3>
+                            <h3 class="text-base font-bold text-white">Catálogo activo en CineParaCiegos.com</h3>
                         </div>
                         <span id="catalogo-published-count" class="text-xs font-mono text-emerald-400 font-semibold">0 publicadas</span>
                     </div>
-                    <div id="catalogo-published-list" class="grid grid-cols-1 md:grid-cols-2 gap-4">
-                        <div class="col-span-full p-6 text-center text-xs text-zinc-500">Aún no hay obras publicadas.</div>
+                    <div id="catalogo-published-list" class="space-y-3">
+                        <div class="p-6 text-center text-xs text-zinc-500">Aún no hay obras publicadas en CineParaCiegos.com.</div>
                     </div>
                 </section>
             </div>
@@ -590,6 +590,7 @@
                             <option value="all">Todos los roles</option>
                             <option value="free">Solo Free</option>
                             <option value="premium">Solo Pro</option>
+                            <option value="colaborador">Solo Colaboradores</option>
                             <option value="admin">Solo Admin</option>
                         </select>
                         <button id="refresh-users-btn" class="p-2 rounded-xl bg-surface-container-high border border-white/10 hover:bg-surface-container-highest text-zinc-300 hover:text-white transition-colors" title="Actualizar lista">
@@ -605,6 +606,7 @@
                             <tr class="bg-surface-container-high/80 text-zinc-400 uppercase tracking-wider text-[10px] border-b border-white/5">
                                 <th class="py-3 px-4">Usuario</th>
                                 <th class="py-3 px-4">Rol</th>
+                                <th class="py-3 px-4 text-center">Colaborador</th>
                                 <th class="py-3 px-4">Consumo de Tokens</th>
                                 <th class="py-3 px-4">API Key Pro (privada)</th>
                                 <th class="py-3 px-4">Registro</th>
@@ -613,7 +615,7 @@
                         </thead>
                         <tbody id="users-table-body" class="divide-y divide-white/5">
                             <tr>
-                                <td colspan="6" class="py-12 text-center text-zinc-500">
+                                <td colspan="7" class="py-12 text-center text-zinc-500">
                                     <div class="flex flex-col items-center justify-center">
                                         <div class="w-6 h-6 border-2 border-primary/20 border-t-primary rounded-full animate-spin mb-2"></div>
                                         <span>Cargando usuarios desde Firestore...</span>
@@ -777,6 +779,7 @@
                     <select id="modal-role" class="w-full bg-surface-container-high border border-white/10 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-primary">
                         <option value="free">Free (15 min por defecto · Modelos Gratuitos)</option>
                         <option value="premium">Pro (180 min de video · OpenAI Key asignada)</option>
+                        <option value="colaborador">Colaborador (Panel Especial · Autorizado para enviar al Catálogo)</option>
                     </select>
                     <p id="admin-role-hint" class="text-[11px] text-zinc-500 mt-1">
                         Nota: Solo <code>editor.online.latam@gmail.com</code> puede ostentar el rol de Superadministrador.
@@ -1091,10 +1094,11 @@
                         email: data.email || 'Sin correo',
                         displayName: data.displayName || data.email || 'Usuario',
                         role: uRole,
-                        tokens_total: Number(data.tokens_total || (uRole === 'admin' ? 999999999 : (uRole === 'premium' ? 12996000 : 1083000))),
+                        previous_role: data.previous_role || 'free',
+                        tokens_total: Number(data.tokens_total || ((uRole === 'admin' || uRole === 'colaborador') ? 999999999 : (uRole === 'premium' ? 12996000 : 1083000))),
                         tokens_used: Number(data.tokens_used || 0),
                         minutes_used: Number(data.minutes_used !== undefined ? data.minutes_used : (data.tokens_used ? Math.round((data.tokens_used / 72200) * 10) / 10 : 0.0)),
-                        minutes_total: Number(data.minutes_total !== undefined ? data.minutes_total : (uRole === 'admin' ? 999999 : (uRole === 'premium' ? 180.0 : 15.0))),
+                        minutes_total: Number(data.minutes_total !== undefined ? data.minutes_total : ((uRole === 'admin' || uRole === 'colaborador') ? 999999 : (uRole === 'premium' ? 180.0 : 15.0))),
                         last_used_key_name: data.last_used_key_name || '',
                         assigned_free_key_name: data.assigned_free_key_name || '',
                         assigned_free_key_id: data.assigned_free_key_id || '',
@@ -1190,7 +1194,7 @@
             if (filtered.length === 0) {
                 tbody.innerHTML = `
                     <tr>
-                        <td colspan="5" class="py-8 text-center text-zinc-500">
+                        <td colspan="7" class="py-8 text-center text-zinc-500">
                             No se encontraron usuarios que coincidan con la búsqueda.
                         </td>
                     </tr>
@@ -1199,35 +1203,62 @@
             }
 
             tbody.innerHTML = filtered.map(u => {
-                const totalMin = Number(u.minutes_total || (u.role === 'admin' ? 999999 : (u.role === 'premium' ? 180 : 15)));
+                const isUnlimitedRole = (u.role === 'admin' || u.role === 'colaborador');
+                const totalMin = Number(u.minutes_total || (isUnlimitedRole ? 999999 : (u.role === 'premium' ? 180 : 15)));
                 const usedMin = Number(u.minutes_used || 0);
                 const percent = totalMin > 0 ? Math.min(100, Math.round((usedMin / totalMin) * 100)) : 0;
                 
                 // Color barra
                 let barColor = "bg-emerald-500";
-                if (percent >= 90) barColor = "bg-red-500";
-                else if (percent >= 70) barColor = "bg-amber-500";
+                if (!isUnlimitedRole && percent >= 90) barColor = "bg-red-500";
+                else if (!isUnlimitedRole && percent >= 70) barColor = "bg-amber-500";
 
                 // Badge de rol
                 let roleBadge = `<span class="px-2 py-0.5 text-[10px] font-bold rounded-full bg-zinc-800 text-zinc-300 border border-zinc-700">FREE</span>`;
                 if (u.role === 'premium') {
                     roleBadge = `<span class="px-2 py-0.5 text-[10px] font-bold rounded-full bg-accent/20 text-accent border border-accent/40 flex items-center gap-1 w-max"><span class="material-symbols-outlined text-[12px]" style="font-variation-settings: 'FILL' 1;">star</span> PRO</span>`;
+                } else if (u.role === 'colaborador') {
+                    roleBadge = `<span class="px-2 py-0.5 text-[10px] font-bold rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/40 flex items-center gap-1 w-max"><span class="material-symbols-outlined text-[12px]" style="font-variation-settings: 'FILL' 1;">verified</span> COLABORADOR</span>`;
                 } else if (u.role === 'admin') {
                     roleBadge = `<span class="px-2 py-0.5 text-[10px] font-bold rounded-full bg-primary/20 text-primary border border-primary/40 flex items-center gap-1 w-max"><span class="material-symbols-outlined text-[12px]" style="font-variation-settings: 'FILL' 1;">shield</span> ADMIN</span>`;
+                }
+
+                // Barrita interactiva GRIS -> VERDE para cambiar de Editor estándar a Colaborador directamente en la fila
+                const isColab = (u.role === 'colaborador');
+                let colabToggleHtml = '';
+                if (u.role === 'admin') {
+                    colabToggleHtml = `<span class="text-[10px] font-bold text-primary/80 uppercase tracking-wider">Supremo</span>`;
+                } else {
+                    colabToggleHtml = `
+                        <button type="button"
+                            role="switch"
+                            aria-checked="${isColab}"
+                            aria-label="Cambiar ${escapeHtmlSafe(u.email)} entre Editor y Colaborador"
+                            onclick="window.toggleUserColaborador('${u.uid}', this)"
+                            title="${isColab ? 'Activo como Colaborador (clic para volver a Editor estándar)' : 'Editor estándar (clic para convertir en Colaborador)'}"
+                            class="inline-flex items-center gap-2 px-2 py-1 rounded-full hover:bg-white/5 transition-all group cursor-pointer">
+                            <span class="relative inline-flex h-5 w-10 shrink-0 rounded-full border transition-colors duration-200 ${isColab ? 'bg-emerald-500 border-emerald-400 shadow-[0_0_12px_rgba(16,185,129,0.45)]' : 'bg-zinc-700 border-zinc-600'}">
+                                <span class="pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out mt-[1px] ${isColab ? 'translate-x-5' : 'translate-x-0.5'}"></span>
+                            </span>
+                            <span class="text-[11px] font-bold transition-colors ${isColab ? 'text-emerald-400' : 'text-zinc-400 group-hover:text-zinc-200'}">
+                                ${isColab ? 'Colaborador' : 'Editor'}
+                            </span>
+                        </button>
+                    `;
                 }
 
                 const hasCustomKey = u.has_api_key === true;
                 const formattedDate = u.createdAt.toLocaleDateString('es-ES', { day: '2-digit', month: 'short', year: 'numeric' });
 
-                // Indicador de clave para rol Free o Pro
+                // Indicador de clave para rol Free, Colaborador o Pro
                 let keyIndicator = '';
-                if (u.role === 'free') {
+                if (u.role === 'free' || u.role === 'colaborador') {
                     if (u.last_used_key_name) {
                         keyIndicator = `<span class="inline-flex items-center gap-1 text-[11px] text-accent font-medium"><span class="material-symbols-outlined text-[13px]">vpn_key</span> ${u.last_used_key_name}</span>`;
                     } else if (u.assigned_free_key_name) {
                         keyIndicator = `<span class="inline-flex items-center gap-1 text-[11px] text-zinc-300 font-medium"><span class="material-symbols-outlined text-[13px]">tag</span> Asig: ${u.assigned_free_key_name}</span>`;
                     } else {
-                        keyIndicator = `<span class="text-[11px] text-zinc-500">Auto (Pool)</span>`;
+                        keyIndicator = `<span class="text-[11px] ${u.role === 'colaborador' ? 'text-emerald-400 font-semibold' : 'text-zinc-500'}">${u.role === 'colaborador' ? 'Panel Especial (Pool/Srv)' : 'Auto (Pool)'}</span>`;
                     }
                 } else if (u.role === 'premium') {
                     keyIndicator = hasCustomKey 
@@ -1253,14 +1284,17 @@
                         <td class="py-3 px-4">
                             ${roleBadge}
                         </td>
-                        <td class="py-3 px-4 min-w-[180px]">
+                        <td class="py-3 px-4 text-center">
+                            ${colabToggleHtml}
+                        </td>
+                        <td class="py-3 px-4 min-w-[175px]">
                             <div class="space-y-1">
                                 <div class="flex justify-between text-[10px]">
-                                    <span class="text-zinc-300 font-bold font-mono">${u.role === 'admin' ? `${usedMin.toFixed(1)} min procesados` : `${usedMin.toFixed(1)} / ${totalMin.toFixed(1)} min`}</span>
-                                    <span class="font-bold text-zinc-400 font-mono">${u.role === 'admin' ? '∞' : `${percent}%`}</span>
+                                    <span class="text-zinc-300 font-bold font-mono">${isUnlimitedRole ? `${usedMin.toFixed(1)} min (Panel Especial)` : `${usedMin.toFixed(1)} / ${totalMin.toFixed(1)} min`}</span>
+                                    <span class="font-bold text-zinc-400 font-mono">${isUnlimitedRole ? '∞' : `${percent}%`}</span>
                                 </div>
                                 <div class="w-full h-1.5 rounded-full bg-surface-container-highest overflow-hidden">
-                                    <div class="h-full ${barColor}" style="width: ${u.role === 'admin' ? '100%' : `${percent}%`};"></div>
+                                    <div class="h-full ${barColor}" style="width: ${isUnlimitedRole ? '100%' : `${percent}%`};"></div>
                                 </div>
                             </div>
                         </td>
@@ -1279,6 +1313,65 @@
                 `;
             }).join('');
         }
+
+        // Toggle directo GRIS <-> VERDE en la tabla de usuarios para cambiar entre Editor estándar y Colaborador
+        window.toggleUserColaborador = async function(uid, btnEl) {
+            const targetUser = allUsers.find(u => u.uid === uid);
+            if (!targetUser) return;
+            if (targetUser.email.toLowerCase() === SUPERADMIN_EMAIL.toLowerCase()) return;
+
+            const currentlyColab = (targetUser.role === 'colaborador');
+            const restoredRole = (targetUser.previous_role && targetUser.previous_role !== 'colaborador' && targetUser.previous_role !== 'admin')
+                ? targetUser.previous_role
+                : 'free';
+            const nextRole = currentlyColab ? restoredRole : 'colaborador';
+            const prevRoleToSave = currentlyColab ? restoredRole : (targetUser.role !== 'colaborador' ? targetUser.role : 'free');
+            const nextMinTotal = nextRole === 'colaborador' ? 999999.0 : (nextRole === 'premium' ? 180.0 : 15.0);
+            const nextTokensTotal = nextRole === 'colaborador' ? 999999999 : Math.round(nextMinTotal * 72200);
+
+            if (btnEl) btnEl.disabled = true;
+            try {
+                await db.collection('usuarios').doc(uid).update({
+                    role: nextRole,
+                    previous_role: prevRoleToSave,
+                    minutes_total: nextMinTotal,
+                    tokens_total: nextTokensTotal,
+                    updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+                });
+
+                try {
+                    await fetch(`${FLASK_API}/api/admin/user/update`, {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            'X-User-Email': SUPERADMIN_EMAIL
+                        },
+                        body: JSON.stringify({
+                            admin_email: SUPERADMIN_EMAIL,
+                            uid: uid,
+                            target_email: targetUser.email,
+                            role: nextRole,
+                            previous_role: prevRoleToSave,
+                            minutes_total: nextMinTotal,
+                            minutes_used: targetUser.minutes_used || 0.0,
+                            tokens_total: nextTokensTotal
+                        })
+                    });
+                } catch (_) {}
+
+                showToast(
+                    nextRole === 'colaborador'
+                        ? `✓ ${targetUser.email} activado como COLABORADOR (Panel Especial habilitado).`
+                        : `${targetUser.email} regresó a Editor estándar (${nextRole.toUpperCase()}).`,
+                    nextRole === 'colaborador' ? 'success' : 'info'
+                );
+            } catch (err) {
+                console.error('Error cambiando estado de colaborador:', err);
+                showToast('Error al cambiar categoría: ' + err.message, 'error');
+            } finally {
+                if (btnEl) btnEl.disabled = false;
+            }
+        };
 
         // Filtros y búsqueda
         document.getElementById('user-search-input')?.addEventListener('input', renderUsersTable);
@@ -1495,9 +1588,9 @@
             }
 
             const rawEnteredMin = Number(modalMinutesTotal.value) || (newRole === 'premium' ? 180.0 : 15.0);
-            const newMinutesTotal = isTargetSuperadmin ? 999999.0 : Math.max(5.0, rawEnteredMin);
+            const newMinutesTotal = (isTargetSuperadmin || newRole === 'colaborador') ? 999999.0 : Math.max(5.0, rawEnteredMin);
             const newMinutesUsed = Number(modalMinutesUsed.value) || 0.0;
-            const newTokensTotal = Math.round(newMinutesTotal * 72200);
+            const newTokensTotal = (isTargetSuperadmin || newRole === 'colaborador') ? 999999999 : Math.round(newMinutesTotal * 72200);
             const assignedFreeKey = modalAssignedFreeKey ? modalAssignedFreeKey.value : '';
             const newApiKey = modalApiKey.value.trim();
 
@@ -2153,6 +2246,8 @@
                 .replace(/'/g, '&#39;');
         }
 
+        let catalogoItemsCache = new Map();
+
         function loadCatalogoQueueRealtime() {
             const pendingListEl = document.getElementById('catalogo-pending-list');
             const publishedListEl = document.getElementById('catalogo-published-list');
@@ -2164,135 +2259,119 @@
             db.collection('catalogo_peliculas').onSnapshot((snapshot) => {
                 const pendingItems = [];
                 const publishedItems = [];
+                catalogoItemsCache.clear();
 
                 snapshot.forEach(doc => {
                     const d = doc.data() || {};
-                    const item = { id: doc.id, ...d };
-                    if (d.estado === 'en_revision') {
-                        pendingItems.push(item);
-                    } else if (d.estado === 'publicada' || d.publicada === true) {
+                    const pid = d.proyecto_id || doc.id;
+                    const item = { id: doc.id, proyecto_id: pid, ...d };
+                    catalogoItemsCache.set(pid, item);
+
+                    if (d.publicada === true) {
                         publishedItems.push(item);
+                    } else {
+                        pendingItems.push(item);
                     }
                 });
 
-                const count = pendingItems.length;
-                if (tabBadge) tabBadge.textContent = String(count);
+                const enRevisionCount = pendingItems.filter(x => x.estado === 'en_revision').length;
+                if (tabBadge) tabBadge.textContent = String(enRevisionCount);
                 if (navBadge) {
-                    navBadge.textContent = String(count);
-                    navBadge.classList.toggle('hidden', count === 0);
+                    navBadge.textContent = String(enRevisionCount);
+                    navBadge.classList.toggle('hidden', enRevisionCount === 0);
                 }
                 if (pendingSummary) {
-                    pendingSummary.textContent = `${count} ${count === 1 ? 'solicitud pendiente' : 'solicitudes pendientes'}`;
+                    pendingSummary.textContent = `${pendingItems.length} fuera de catálogo (${enRevisionCount} en revisión)`;
                 }
                 if (publishedCountEl) {
-                    publishedCountEl.textContent = `${publishedItems.length} ${publishedItems.length === 1 ? 'publicada' : 'publicadas'}`;
+                    publishedCountEl.textContent = `${publishedItems.length} ${publishedItems.length === 1 ? 'publicada en CineParaCiegos.com' : 'publicadas en CineParaCiegos.com'}`;
                 }
+
+                const renderMinimalAdminRow = (item, isPublished) => {
+                    const pid = escapeHtmlSafe(item.proyecto_id || item.id);
+                    const titulo = escapeHtmlSafe(item.titulo || 'Sin título');
+                    const email = escapeHtmlSafe(item.email_creador || item.uid_creador || 'Administrador');
+                    const uidCreador = escapeHtmlSafe(item.uid_creador || '');
+                    const hasEditorProject = Boolean(item.uid_creador && (item.video_source_url || item.bloques_count !== undefined));
+                    const editorHref = hasEditorProject
+                        ? `editor.html?project=${encodeURIComponent(item.proyecto_id || item.id)}&owner=${encodeURIComponent(item.uid_creador)}`
+                        : '';
+                    const tipoBadge = item.tipo_medio === 'video'
+                        ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-primary/20 text-primary border border-primary/30">VIDEO MP4</span>`
+                        : (isPublished ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-accent/20 text-accent border border-accent/30">AUDIO MP3</span>` : '');
+                    const estadoTag = !isPublished
+                        ? (item.estado === 'retirada'
+                            ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-zinc-700/60 text-zinc-300 border border-white/10">Retirado</span>`
+                            : `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/30">En revisión</span>`)
+                        : `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">En CineParaCiegos.com</span>`;
+
+                    return `
+                        <article class="p-4 rounded-2xl bg-surface-container-high/60 border border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:border-white/20 transition-all" data-project-card="${pid}">
+                            <div class="min-w-0 flex-1 space-y-1">
+                                <div class="flex flex-wrap items-center gap-2">
+                                    <h3 class="text-sm sm:text-base font-bold text-white truncate">${titulo}</h3>
+                                    ${estadoTag}
+                                    ${tipoBadge}
+                                </div>
+                                <p class="text-xs text-zinc-400 flex items-center gap-1.5">
+                                    <span class="material-symbols-outlined text-[14px] text-accent">person</span>
+                                    <span>Usuario origen: <strong class="text-zinc-200 font-mono">${email}</strong></span>
+                                    ${item.duracion ? `<span class="text-zinc-500">· ${escapeHtmlSafe(item.duracion)}</span>` : ''}
+                                </p>
+                            </div>
+
+                            <div class="flex flex-wrap items-center gap-2 shrink-0">
+                                ${editorHref ? `
+                                    <a href="${editorHref}"
+                                        class="px-3.5 py-2 rounded-xl bg-surface-container hover:bg-white/10 border border-white/15 text-zinc-200 hover:text-white text-xs font-bold flex items-center gap-1.5 transition-all">
+                                        <span class="material-symbols-outlined text-[16px] text-accent">movie_edit</span>
+                                        <span>Ver en el Editor</span>
+                                    </a>
+                                ` : ''}
+
+                                ${isPublished ? `
+                                    <button type="button" onclick="window.openAdminCatalogForm('${pid}')"
+                                        class="px-3 py-2 rounded-xl bg-surface-container hover:bg-white/10 border border-white/10 text-zinc-300 hover:text-white text-xs font-semibold flex items-center gap-1 transition-all"
+                                        title="Editar formulario guardado de la obra">
+                                        <span class="material-symbols-outlined text-[16px]">edit_note</span>
+                                        <span>Formulario</span>
+                                    </button>
+                                    <button type="button" onclick="window.quitarDeCatalogoItem('${pid}', this)"
+                                        class="px-4 py-2 rounded-xl bg-red-950/60 hover:bg-red-900/70 border border-red-700/40 text-red-300 hover:text-white text-xs font-bold flex items-center gap-1.5 transition-all">
+                                        <span class="material-symbols-outlined text-[16px]">remove_circle</span>
+                                        <span>Quitar de CineParaCiegos.com</span>
+                                    </button>
+                                ` : `
+                                    <button type="button" onclick="window.openAdminCatalogForm('${pid}')"
+                                        class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1.5 shadow-lg shadow-emerald-600/20 transition-all">
+                                        <span class="material-symbols-outlined text-[17px]">add_circle</span>
+                                        <span>Agregar a CineParaCiegos.com</span>
+                                    </button>
+                                `}
+                            </div>
+                        </article>
+                    `;
+                };
 
                 if (pendingListEl) {
                     if (pendingItems.length === 0) {
                         pendingListEl.innerHTML = `
-                            <div class="p-10 rounded-2xl bg-surface-container-high/40 border border-white/5 text-center space-y-2">
+                            <div class="p-8 rounded-2xl bg-surface-container-high/40 border border-white/5 text-center space-y-1.5">
                                 <span class="material-symbols-outlined text-3xl text-zinc-500">inbox</span>
-                                <p class="text-sm font-bold text-white">No hay solicitudes pendientes en la cola</p>
-                                <p class="text-xs text-zinc-400">Cuando un usuario pulse "Enviar a revisar para publicar", aparecerá aquí en tiempo real.</p>
+                                <p class="text-sm font-bold text-white">No hay videos pendientes de revisión</p>
+                                <p class="text-xs text-zinc-400">Cuando un Colaborador envíe un proyecto desde su panel, aparecerá aquí con su correo y acceso directo al Editor.</p>
                             </div>
                         `;
                     } else {
-                        pendingListEl.innerHTML = pendingItems.map(item => {
-                            const pid = escapeHtmlSafe(item.proyecto_id || item.id);
-                            const titulo = escapeHtmlSafe(item.titulo || 'Sin título');
-                            const genero = escapeHtmlSafe(item.genero || 'Cortometraje');
-                            const duracion = escapeHtmlSafe(item.duracion || '--:--');
-                            const sinopsis = escapeHtmlSafe(item.sinopsis || '');
-                            const email = escapeHtmlSafe(item.email_creador || item.uid_creador || 'Creador');
-                            const cover = item.portada_preview_url || item.portada_url || '';
-                            const bloquesCnt = Number(item.bloques_count || 0);
-
-                            return `
-                                <article class="p-5 rounded-2xl bg-surface-container-high/60 border border-white/10 flex flex-col lg:flex-row gap-5 items-start" data-project-card="${pid}">
-                                    <div class="w-full sm:w-44 aspect-video lg:aspect-[16/10] rounded-xl bg-black/60 border border-white/10 overflow-hidden shrink-0 flex items-center justify-center">
-                                        ${cover
-                                            ? `<img src="${escapeHtmlSafe(cover)}" alt="Portada de ${titulo}" class="w-full h-full object-cover" />`
-                                            : `<span class="material-symbols-outlined text-3xl text-zinc-600">movie</span>`
-                                        }
-                                    </div>
-                                    <div class="flex-1 min-w-0 space-y-3 w-full">
-                                        <div class="flex flex-wrap items-center justify-between gap-2">
-                                            <div>
-                                                <h3 class="text-base font-bold text-white">${titulo}</h3>
-                                                <p class="text-[11px] text-zinc-400 font-mono">Creador: ${email} · ID: ${pid}</p>
-                                            </div>
-                                            <div class="flex flex-wrap items-center gap-1.5">
-                                                <span class="px-2.5 py-1 rounded-full text-[11px] font-bold bg-primary/15 text-primary border border-primary/30">${genero}</span>
-                                                <span class="px-2.5 py-1 rounded-full text-[11px] font-mono bg-white/5 text-zinc-300 border border-white/10">${duracion}</span>
-                                                ${bloquesCnt ? `<span class="px-2.5 py-1 rounded-full text-[11px] bg-accent/10 text-accent border border-accent/25">${bloquesCnt} pistas AD</span>` : ''}
-                                            </div>
-                                        </div>
-
-                                        <p class="text-xs text-zinc-300 leading-relaxed bg-black/25 p-3 rounded-xl border border-white/5">${sinopsis}</p>
-
-                                        <!-- Contenedor de Vista Previa de Audio -->
-                                        <div class="space-y-2">
-                                            <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
-                                                <button type="button" onclick="window.previewCatalogoAudio('${pid}', this)"
-                                                    class="px-3.5 py-2 rounded-xl bg-surface-container hover:bg-white/10 border border-white/15 text-zinc-200 text-xs font-semibold flex items-center gap-1.5 transition-all">
-                                                    <span class="material-symbols-outlined text-[17px] text-accent">headphones</span>
-                                                    <span>Escuchar vista previa</span>
-                                                </button>
-
-                                                <div class="flex flex-wrap items-center gap-2">
-                                                    <button type="button" onclick="window.rechazarCatalogoItem('${pid}', this)"
-                                                        class="px-4 py-2 rounded-xl bg-red-950/50 hover:bg-red-900/60 border border-red-800/40 text-red-300 text-xs font-bold flex items-center gap-1.5 transition-all">
-                                                        <span class="material-symbols-outlined text-[16px]">close</span>
-                                                        <span>Rechazar</span>
-                                                    </button>
-                                                    <button type="button" onclick="window.aprobarCatalogoItem('${pid}', this)"
-                                                        class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1.5 shadow-lg shadow-emerald-600/20 transition-all">
-                                                        <span class="material-symbols-outlined text-[17px]">check_circle</span>
-                                                        <span>Aprobar y Publicar (MP3 + Portada)</span>
-                                                    </button>
-                                                </div>
-                                            </div>
-                                            <div id="preview-player-box-${pid}" class="hidden pt-2">
-                                                <audio id="preview-audio-${pid}" controls class="w-full h-10 rounded-lg"></audio>
-                                            </div>
-                                        </div>
-                                    </div>
-                                </article>
-                            `;
-                        }).join('');
+                        pendingListEl.innerHTML = pendingItems.map(item => renderMinimalAdminRow(item, false)).join('');
                     }
                 }
 
                 if (publishedListEl) {
                     if (publishedItems.length === 0) {
-                        publishedListEl.innerHTML = `<div class="col-span-full p-6 text-center text-xs text-zinc-500">Aún no hay obras publicadas en el catálogo.</div>`;
+                        publishedListEl.innerHTML = `<div class="p-6 text-center text-xs text-zinc-500">Aún no hay obras activas en CineParaCiegos.com.</div>`;
                     } else {
-                        publishedListEl.innerHTML = publishedItems.map(item => {
-                            const titulo = escapeHtmlSafe(item.titulo || 'Sin título');
-                            const genero = escapeHtmlSafe(item.genero || 'Cortometraje');
-                            const duracion = escapeHtmlSafe(item.duracion || '');
-                            const audioUrl = escapeHtmlSafe(item.audio_url || '');
-                            const portadaUrl = escapeHtmlSafe(item.portada_url || '');
-                            return `
-                                <div class="p-4 rounded-xl bg-surface-container-high/50 border border-white/10 flex flex-col gap-3">
-                                    <div class="flex items-center gap-3">
-                                        <div class="w-20 h-14 rounded-lg bg-black/50 border border-white/10 overflow-hidden shrink-0 flex items-center justify-center">
-                                            ${portadaUrl ? `<img src="${portadaUrl}" alt="${titulo}" class="w-full h-full object-cover" loading="lazy" />` : `<span class="material-symbols-outlined text-zinc-600">image</span>`}
-                                        </div>
-                                        <div class="min-w-0 flex-1">
-                                            <h4 class="text-sm font-bold text-white truncate">${titulo}</h4>
-                                            <p class="text-[11px] text-zinc-400">${genero} ${duracion ? '· ' + duracion : ''}</p>
-                                            <div class="flex items-center gap-3 mt-1 text-[11px]">
-                                                ${audioUrl ? `<a href="${audioUrl}" target="_blank" rel="noopener" class="text-accent hover:underline">MP3 96k</a>` : ''}
-                                                ${portadaUrl ? `<a href="${portadaUrl}" target="_blank" rel="noopener" class="text-zinc-400 hover:text-white hover:underline">Portada WebP</a>` : ''}
-                                            </div>
-                                        </div>
-                                    </div>
-                                    ${audioUrl ? `<audio controls preload="none" src="${audioUrl}" class="w-full h-9"></audio>` : ''}
-                                </div>
-                            `;
-                        }).join('');
+                        publishedListEl.innerHTML = publishedItems.map(item => renderMinimalAdminRow(item, true)).join('');
                     }
                 }
             }, (err) => {
@@ -2300,95 +2379,271 @@
             });
         }
 
-        window.previewCatalogoAudio = async function (projectId, btnEl) {
+        // Modal de Formulario Guardado para Publicar/Actualizar en CineParaCiegos.com (Admin)
+        let activeAdminCatalogPid = null;
+
+        window.openAdminCatalogForm = function(projectId) {
+            const item = catalogoItemsCache.get(projectId);
+            if (!item) return;
+            activeAdminCatalogPid = projectId;
+
+            const modal = document.getElementById('admin-catalog-form-modal');
+            const form = document.getElementById('admin-catalog-publish-form');
+            if (!modal || !form) return;
+            form.reset();
+
+            document.getElementById('acf-titulo').value = item.titulo || '';
+            document.getElementById('acf-genero').value = item.genero || 'Cortometraje';
+            document.getElementById('acf-sinopsis').value = item.sinopsis || '';
+            document.getElementById('acf-portada-url').value = item.portada_directa_url || item.portada_url || item.portada_preview_url || '';
+            document.getElementById('acf-media-url').value = item.custom_audio_url || '';
+            document.getElementById('acf-creator-label').textContent = item.email_creador || 'Administrador';
+            document.getElementById('acf-duracion-badge').textContent = item.duracion ? `Duración detectada: ${item.duracion}` : 'Duración: autodetección automática';
+
+            const fmtRadioVideo = document.getElementById('acf-fmt-video');
+            const fmtRadioAudio = document.getElementById('acf-fmt-audio');
+            if (item.tipo_medio === 'video' && fmtRadioVideo) {
+                fmtRadioVideo.checked = true;
+            } else if (fmtRadioAudio) {
+                fmtRadioAudio.checked = true;
+            }
+
+            modal.classList.remove('hidden');
+            setTimeout(() => {
+                modal.classList.remove('opacity-0');
+                document.getElementById('acf-titulo')?.focus();
+            }, 20);
+        };
+
+        window.closeAdminCatalogForm = function() {
+            const modal = document.getElementById('admin-catalog-form-modal');
+            if (!modal) return;
+            modal.classList.add('opacity-0');
+            setTimeout(() => modal.classList.add('hidden'), 200);
+            activeAdminCatalogPid = null;
+        };
+
+        window.quitarDeCatalogoItem = async function(projectId, btnEl) {
             if (!auth.currentUser) return;
+            const item = catalogoItemsCache.get(projectId);
+            const nombre = item?.titulo || projectId;
+            if (!confirm(`¿Quitar "${nombre}" del catálogo público de CineParaCiegos.com? (Seguirá disponible en tu panel para volver a agregarlo cuando quieras)`)) {
+                return;
+            }
+
             const origHtml = btnEl.innerHTML;
             btnEl.disabled = true;
-            btnEl.innerHTML = `<span class="material-symbols-outlined text-[16px] animate-spin">progress_activity</span><span>Generando mezcla previa...</span>`;
+            btnEl.innerHTML = `<span class="material-symbols-outlined text-[16px] animate-spin">progress_activity</span><span>Quitando...</span>`;
             try {
                 const idToken = await auth.currentUser.getIdToken(true);
-                const res = await fetch(`${FLASK_API}/api/admin/catalogo/${encodeURIComponent(projectId)}/generar-preview`, {
+                const res = await fetch(`${FLASK_API}/api/admin/catalogo/${encodeURIComponent(projectId)}/quitar`, {
                     method: 'POST',
-                    headers: { 'Authorization': `Bearer ${idToken}` }
+                    headers: {
+                        'Authorization': `Bearer ${idToken}`,
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({ eliminar_definitivo: false })
                 });
                 const data = await res.json().catch(() => ({}));
                 if (!res.ok) throw new Error(data.message || `Error (${res.status})`);
+                showToast(`"${nombre}" fue quitado de CineParaCiegos.com.`, 'info');
+            } catch (err) {
+                console.error('Error quitando del catálogo:', err);
+                showToast(err.message || 'No se pudo quitar del catálogo.', 'error');
+                btnEl.disabled = false;
+                btnEl.innerHTML = origHtml;
+            }
+        };
 
-                const box = document.getElementById(`preview-player-box-${projectId}`);
-                const audioEl = document.getElementById(`preview-audio-${projectId}`);
-                if (box && audioEl && data.preview_audio_url) {
-                    audioEl.src = data.preview_audio_url;
-                    box.classList.remove('hidden');
-                    audioEl.play().catch(() => {});
+        document.addEventListener('DOMContentLoaded', () => {
+            const acfForm = document.getElementById('admin-catalog-publish-form');
+            const acfMediaFile = document.getElementById('acf-media-file');
+            const acfDurBadge = document.getElementById('acf-duracion-badge');
+
+            acfMediaFile?.addEventListener('change', () => {
+                const f = acfMediaFile.files?.[0];
+                if (!f) return;
+                const isVid = f.name.toLowerCase().endsWith('.mp4');
+                const probeEl = document.createElement(isVid ? 'video' : 'audio');
+                probeEl.preload = 'metadata';
+                const objUrl = URL.createObjectURL(f);
+                probeEl.onloadedmetadata = () => {
+                    if (isFinite(probeEl.duration) && probeEl.duration > 0) {
+                        const mins = Math.floor(probeEl.duration / 60);
+                        const secs = Math.round(probeEl.duration % 60);
+                        if (acfDurBadge) acfDurBadge.textContent = `Duración detectada: ${mins} min ${String(secs).padStart(2, '0')} s`;
+                    }
+                    URL.revokeObjectURL(objUrl);
+                };
+                probeEl.onerror = () => URL.revokeObjectURL(objUrl);
+                probeEl.src = objUrl;
+            });
+
+            acfForm?.addEventListener('submit', async (e) => {
+                e.preventDefault();
+                if (!auth.currentUser || !activeAdminCatalogPid) return;
+                const item = catalogoItemsCache.get(activeAdminCatalogPid) || {};
+
+                const titulo = (document.getElementById('acf-titulo').value || '').trim();
+                const genero = (document.getElementById('acf-genero').value || '').trim();
+                const sinopsis = (document.getElementById('acf-sinopsis').value || '').trim();
+                const portadaUrl = (document.getElementById('acf-portada-url').value || '').trim();
+                const mediaUrl = (document.getElementById('acf-media-url').value || '').trim();
+                const portadaFile = document.getElementById('acf-portada-file')?.files?.[0];
+                const mediaFile = document.getElementById('acf-media-file')?.files?.[0];
+                const formatoSel = document.querySelector('input[name="acf_formato_pub"]:checked')?.value || 'audio';
+
+                if (!titulo || !genero || !sinopsis) {
+                    showToast('Completa Título, Género y Sinopsis accesible.', 'error');
+                    return;
                 }
-                showToast('Vista previa lista para reproducir.', 'success');
-            } catch (err) {
-                console.error('Error en vista previa:', err);
-                showToast(err.message || 'No se pudo generar la vista previa.', 'error');
-            } finally {
-                btnEl.disabled = false;
-                btnEl.innerHTML = origHtml;
-            }
-        };
 
-        window.aprobarCatalogoItem = async function (projectId, btnEl) {
-            if (!auth.currentUser) return;
-            const origHtml = btnEl.innerHTML;
-            btnEl.disabled = true;
-            btnEl.innerHTML = `<span class="material-symbols-outlined text-[16px] animate-spin">progress_activity</span><span>Exportando MP3 96k + WebP...</span>`;
-            try {
-                const idToken = await auth.currentUser.getIdToken(true);
-                const res = await fetch(`${FLASK_API}/api/admin/catalogo/${encodeURIComponent(projectId)}/aprobar`, {
-                    method: 'POST',
-                    headers: {
-                        'Authorization': `Bearer ${idToken}`,
-                        'Content-Type': 'application/json'
-                    },
-                    body: JSON.stringify({})
-                });
-                const data = await res.json().catch(() => ({}));
-                if (!res.ok) throw new Error(data.message || `Error (${res.status})`);
+                const submitBtn = document.getElementById('acf-submit-btn');
+                const origBtn = submitBtn.innerHTML;
+                submitBtn.disabled = true;
+                submitBtn.innerHTML = `<span class="material-symbols-outlined text-[16px] animate-spin">progress_activity</span><span>Publicando en /app/catalogo...</span>`;
 
-                showToast(`${data.message || 'Publicada con éxito'} (MP3: ${data.mp3_size_kb || '?'} KB · WebP: ${data.webp_size_kb || '?'} KB)`, 'success');
-            } catch (err) {
-                console.error('Error aprobando publicación:', err);
-                showToast(err.message || 'Error al aprobar la publicación.', 'error');
-                btnEl.disabled = false;
-                btnEl.innerHTML = origHtml;
-            }
-        };
+                try {
+                    const idToken = await auth.currentUser.getIdToken(true);
+                    const fd = new FormData();
+                    fd.append('titulo', titulo);
+                    fd.append('genero', genero);
+                    fd.append('sinopsis', sinopsis);
+                    fd.append('formato_publicacion', formatoSel);
+                    if (item.uid_creador) fd.append('owner_uid', item.uid_creador);
+                    if (portadaUrl) fd.append('portada_url', portadaUrl);
+                    if (mediaUrl) fd.append('media_url', mediaUrl);
+                    if (portadaFile) fd.append('portada', portadaFile);
+                    if (mediaFile) fd.append('media_file', mediaFile);
 
-        window.rechazarCatalogoItem = async function (projectId, btnEl) {
-            if (!auth.currentUser) return;
-            const motivo = prompt('Motivo del rechazo (opcional):', 'Requiere ajustes en la sincronización o descripción.');
-            if (motivo === null) return;
+                    const res = await fetch(`${FLASK_API}/api/admin/catalogo/${encodeURIComponent(activeAdminCatalogPid)}/aprobar`, {
+                        method: 'POST',
+                        headers: { 'Authorization': `Bearer ${idToken}` },
+                        body: fd
+                    });
+                    const data = await res.json().catch(() => ({}));
+                    if (!res.ok) throw new Error(data.message || `Error (${res.status})`);
 
-            const origHtml = btnEl.innerHTML;
-            btnEl.disabled = true;
-            btnEl.innerHTML = `<span class="material-symbols-outlined text-[16px] animate-spin">progress_activity</span><span>Rechazando...</span>`;
-            try {
-                const idToken = await auth.currentUser.getIdToken(true);
-                const res = await fetch(`${FLASK_API}/api/admin/catalogo/${encodeURIComponent(projectId)}/rechazar`, {
-                    method: 'POST',
-                    headers: {
-                        'Authorization': `Bearer ${idToken}`,
-                        'Content-Type': 'application/json'
-                    },
-                    body: JSON.stringify({ motivo })
-                });
-                const data = await res.json().catch(() => ({}));
-                if (!res.ok) throw new Error(data.message || `Error (${res.status})`);
-
-                showToast('Solicitud rechazada y retirada de la cola.', 'info');
-            } catch (err) {
-                console.error('Error rechazando solicitud:', err);
-                showToast(err.message || 'Error al rechazar solicitud.', 'error');
-                btnEl.disabled = false;
-                btnEl.innerHTML = origHtml;
-            }
-        };
+                    window.closeAdminCatalogForm();
+                    showToast(data.message || 'Publicado en CineParaCiegos.com con éxito.', 'success');
+                } catch (err) {
+                    console.error('Error publicando en catálogo:', err);
+                    showToast(err.message || 'Error al publicar en CineParaCiegos.com.', 'error');
+                } finally {
+                    submitBtn.disabled = false;
+                    submitBtn.innerHTML = origBtn;
+                }
+            });
+        });
 
 </script>
+
+    <!-- MODAL DE FORMULARIO GUARDADO PARA SUBIR / PUBLICAR EN CINEPARACIEGOS.COM (SUPERADMIN) -->
+    <div id="admin-catalog-form-modal" role="dialog" aria-modal="true" aria-labelledby="acf-modal-title"
+        class="fixed inset-0 z-50 hidden opacity-0 transition-opacity duration-200 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
+        <div class="glass-panel w-full max-w-xl rounded-2xl border border-white/15 shadow-2xl overflow-hidden max-h-[92vh] flex flex-col">
+            <div class="flex items-center justify-between px-5 py-4 border-b border-white/10">
+                <div class="flex items-center gap-2.5">
+                    <div class="w-9 h-9 rounded-xl bg-primary/15 border border-primary/30 flex items-center justify-center text-lg">🎬</div>
+                    <div>
+                        <h3 id="acf-modal-title" class="text-sm font-bold text-white">Subir película al catálogo</h3>
+                        <p class="text-[11px] text-zinc-400">Origen: <span id="acf-creator-label" class="text-accent font-mono">Colaborador</span> · <span id="acf-duracion-badge" class="text-emerald-400">Autodetección de duración</span></p>
+                    </div>
+                </div>
+                <button type="button" onclick="window.closeAdminCatalogForm()" aria-label="Cerrar" class="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/10">✕</button>
+            </div>
+
+            <form id="admin-catalog-publish-form" class="p-5 space-y-4 overflow-y-auto text-xs">
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                        <label for="acf-titulo" class="block font-semibold text-white mb-1">Título de la obra *</label>
+                        <input id="acf-titulo" type="text" required placeholder="Título de la película o cortometraje"
+                            class="w-full bg-surface-container-high border border-white/10 rounded-xl px-3.5 py-2.5 text-white focus:outline-none focus:border-primary" />
+                    </div>
+                    <div>
+                        <label for="acf-genero" class="block font-semibold text-white mb-1">Género *</label>
+                        <input id="acf-genero" type="text" list="acf-generos-list" required placeholder="Ej: Drama, Acción, Cortometraje..."
+                            class="w-full bg-surface-container-high border border-white/10 rounded-xl px-3.5 py-2.5 text-white focus:outline-none focus:border-primary" />
+                        <datalist id="acf-generos-list">
+                            <option value="Drama"></option>
+                            <option value="Acción"></option>
+                            <option value="Comedia"></option>
+                            <option value="Ciencia Ficción"></option>
+                            <option value="Suspenso"></option>
+                            <option value="Terror"></option>
+                            <option value="Documental"></option>
+                            <option value="Animación"></option>
+                            <option value="Cortometraje"></option>
+                        </datalist>
+                    </div>
+                </div>
+
+                <div>
+                    <label for="acf-sinopsis" class="block font-semibold text-white mb-1">Sinopsis accesible *</label>
+                    <textarea id="acf-sinopsis" rows="3" required placeholder="Describe la trama accesible de la obra..."
+                        class="w-full bg-surface-container-high border border-white/10 rounded-xl p-3 text-white focus:outline-none focus:border-primary resize-none"></textarea>
+                </div>
+
+                <!-- Opción exclusiva del Administrador: Publicar Solo Audio MP3 o Video MP4 Completo del proyecto -->
+                <div class="p-3.5 rounded-xl bg-primary/10 border border-primary/30 space-y-2">
+                    <p class="font-bold text-white flex items-center gap-1.5">
+                        <span class="material-symbols-outlined text-[16px] text-primary">settings_video_camera</span>
+                        <span>Formato a publicar en CineParaCiegos.com (Opción de Administrador)</span>
+                    </p>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <label class="flex items-center gap-2 p-2.5 rounded-xl bg-black/30 border border-white/10 cursor-pointer hover:border-accent">
+                            <input type="radio" name="acf_formato_pub" id="acf-fmt-audio" value="audio" checked class="text-primary focus:ring-primary" />
+                            <div>
+                                <span class="font-bold text-white block">Solo Audio (.MP3 ligero)</span>
+                                <span class="text-[10px] text-zinc-400">Mezcla audiodescrita 96 kbps</span>
+                            </div>
+                        </label>
+                        <label class="flex items-center gap-2 p-2.5 rounded-xl bg-black/30 border border-white/10 cursor-pointer hover:border-primary">
+                            <input type="radio" name="acf_formato_pub" id="acf-fmt-video" value="video" class="text-primary focus:ring-primary" />
+                            <div>
+                                <span class="font-bold text-white block">Video Completo (.MP4)</span>
+                                <span class="text-[10px] text-zinc-400">Video 720p + pista audiodescrita</span>
+                            </div>
+                        </label>
+                    </div>
+                </div>
+
+                <!-- Portada WebP -->
+                <div class="p-3.5 rounded-xl bg-white/[0.03] border border-dashed border-white/15 space-y-2">
+                    <div class="flex items-center justify-between gap-2">
+                        <label for="acf-portada-file" class="font-semibold text-white">Portada (WebP) *</label>
+                        <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-accent/15 text-accent">Convierte JPG/PNG a WebP automáticamente</span>
+                    </div>
+                    <input id="acf-portada-file" type="file" accept="image/webp,image/jpeg,image/png,image/avif"
+                        class="block w-full text-zinc-300 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-surface-container-highest file:text-white hover:file:bg-primary cursor-pointer" />
+                    <input id="acf-portada-url" type="url" placeholder="O pega la URL directa de la portada WebP"
+                        class="w-full bg-surface-container-high border border-white/10 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-primary" />
+                </div>
+
+                <!-- Audio / Video Audiodescrito (.MP3 .wav .mp4) -->
+                <div class="p-3.5 rounded-xl bg-white/[0.03] border border-dashed border-white/15 space-y-2">
+                    <div class="flex items-center justify-between gap-2">
+                        <label for="acf-media-file" class="font-semibold text-white">Audio Audiodescrito (.MP3 .wav .mp4) *</label>
+                        <span class="text-[10px] text-emerald-400 font-semibold">Opcional si usas el proyecto del Editor</span>
+                    </div>
+                    <input id="acf-media-file" type="file" accept=".mp3,.wav,.mp4,audio/mpeg,audio/wav,video/mp4"
+                        class="block w-full text-zinc-300 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-surface-container-highest file:text-white hover:file:bg-primary cursor-pointer" />
+                    <input id="acf-media-url" type="url" placeholder="O pega la URL directa del archivo MP3 / MP4 (deja vacío para generar desde el proyecto)"
+                        class="w-full bg-surface-container-high border border-white/10 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-primary" />
+                </div>
+
+                <div class="pt-3 border-t border-white/10 flex justify-end gap-2">
+                    <button type="button" onclick="window.closeAdminCatalogForm()" class="px-4 py-2.5 rounded-xl bg-surface-container-high text-zinc-300 hover:text-white font-semibold">
+                        Cancelar
+                    </button>
+                    <button type="submit" id="acf-submit-btn" class="px-5 py-2.5 rounded-xl bg-primary hover:bg-primary-hover text-white font-bold flex items-center gap-1.5 shadow-lg">
+                        <span class="material-symbols-outlined text-[16px]">publish</span>
+                        <span>Publicar en CineParaCiegos.com</span>
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
 </body>
 </html>
 

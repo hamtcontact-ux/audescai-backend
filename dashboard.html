@@ -210,7 +210,7 @@
                 </a>
             </li>
             
-            <li>
+            <li id="pricing-nav-item">
                 <a class="flex items-center justify-between px-3.5 py-2.5 rounded-xl text-zinc-400 hover:text-white hover:bg-white/5 text-xs font-medium transition-all"
                     href="index.html#pricing">
                     <div class="flex items-center gap-3">
@@ -355,6 +355,49 @@
                             <span class="material-symbols-outlined text-[16px]">arrow_forward</span>
                         </button>
                     </div>
+                </div>
+            </section>
+
+            <!-- PANEL ESPECIAL EXCLUSIVO DE COLABORADOR (Sin datos de suscripción, tokens ni planes) -->
+            <section id="colaborador-special-banner" class="hidden glass-panel rounded-3xl p-6 md:p-7 border border-emerald-500/30 bg-gradient-to-br from-emerald-950/35 via-surface-container/90 to-surface-container relative overflow-hidden shadow-2xl">
+                <div class="absolute -right-16 -top-16 w-64 h-64 bg-emerald-500/10 rounded-full blur-3xl pointer-events-none"></div>
+                <div class="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-4">
+                    <div class="space-y-1.5">
+                        <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 text-[11px] font-extrabold uppercase tracking-wider">
+                            <span class="material-symbols-outlined text-[15px]" style="font-variation-settings: 'FILL' 1;">verified</span>
+                            <span>Panel Oficial de Colaborador</span>
+                        </div>
+                        <h2 class="text-2xl font-black text-white">Estudio de Colaborador · CineParaCiegos.com</h2>
+                        <p class="text-xs text-zinc-300 max-w-2xl leading-relaxed">
+                            Cuenta especial autorizada por el Administrador. Procesa y edita tus obras sin límites de suscripción y usa el botón <strong>Enviar a CineParaCiegos</strong> en cualquiera de tus proyectos para completar su ficha y enviarlo a revisión del Administrador.
+                        </p>
+                    </div>
+                    <a href="https://cineparaciegos.com" target="_blank" rel="noopener"
+                        class="shrink-0 px-5 py-3 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-400/40 text-emerald-300 hover:text-white text-xs font-bold flex items-center gap-2 transition-all">
+                        <span class="material-symbols-outlined text-[18px]">live_tv</span>
+                        <span>Ver portal CineParaCiegos.com</span>
+                    </a>
+                </div>
+            </section>
+
+            <!-- SECCIÓN EXCLUSIVA EN EL DASHBOARD DEL ADMINISTRADOR: VIDEOS DE COLABORADORES Y CATÁLOGO -->
+            <section id="admin-colaboradores-section" class="hidden glass-panel rounded-3xl p-6 border border-primary/30 space-y-4 shadow-2xl">
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-white/10">
+                    <div>
+                        <h2 class="text-lg font-bold text-white flex items-center gap-2">
+                            <span class="material-symbols-outlined text-primary text-[22px]">fact_check</span>
+                            <span>Videos de Colaboradores y Catálogo CineParaCiegos.com</span>
+                        </h2>
+                        <p class="text-xs text-zinc-400 mt-0.5">
+                            Abre cualquier obra en el <strong>Editor</strong> o agrégala / quítala directamente del catálogo público en <code>/app/catalogo</code>.
+                        </p>
+                    </div>
+                    <span id="dash-admin-colab-count" class="px-3 py-1 rounded-full text-xs font-bold bg-primary/15 text-primary border border-primary/30 w-fit">
+                        0 obras
+                    </span>
+                </div>
+                <div id="dash-admin-colab-list" class="space-y-2.5">
+                    <div class="p-6 text-center text-xs text-zinc-400">Cargando obras enviadas por colaboradores...</div>
                 </div>
             </section>
 
@@ -816,10 +859,25 @@
                 const remainingMinutes = Math.max(0.0, Math.round((totalMinutes - usedMinutes) * 10) / 10);
                 const pct = totalMinutes > 0 ? Math.min(100, Math.round((usedMinutes / totalMinutes) * 100)) : 0;
 
+                const isColaborador = (role === 'colaborador');
+                const planOverviewSec = document.getElementById('plan-overview');
+                const colabSpecialBanner = document.getElementById('colaborador-special-banner');
+                const pricingNavItem = document.getElementById('pricing-nav-item');
+                const tokenMiniBar = document.getElementById('user-token-mini-bar');
+
+                // El Panel de Colaborador es completamente independiente de suscripciones Free/Pro
+                if (planOverviewSec) planOverviewSec.classList.toggle('hidden', isColaborador);
+                if (colabSpecialBanner) colabSpecialBanner.classList.toggle('hidden', !isColaborador);
+                if (pricingNavItem) pricingNavItem.classList.toggle('hidden', isColaborador || role === 'admin');
+                if (tokenMiniBar) tokenMiniBar.classList.toggle('hidden', isColaborador);
+
                 if (userPlanBadge) {
                     if (role === 'admin') {
                         userPlanBadge.textContent = 'ADMIN';
                         userPlanBadge.className = 'px-1.5 py-0.2 text-[9px] font-extrabold uppercase rounded bg-primary/20 text-primary border border-primary/30';
+                    } else if (isColaborador) {
+                        userPlanBadge.textContent = 'COLABORADOR';
+                        userPlanBadge.className = 'px-1.5 py-0.2 text-[9px] font-extrabold uppercase rounded bg-emerald-500/20 text-emerald-400 border border-emerald-500/40';
                     } else if (role === 'premium') {
                         userPlanBadge.textContent = 'PRO';
                         userPlanBadge.className = 'px-1.5 py-0.2 text-[9px] font-extrabold uppercase rounded bg-accent/20 text-accent border border-accent/40';
@@ -1138,12 +1196,13 @@
                         }
                     }
 
-                    // Escuchar perfil en tiempo real para reflejar cambios del panel admin
-                    // y el consumo real de tokens que se sincroniza al terminar cada video.
+                    // Escuchar perfil en tiempo real para reflejar cambios del panel admin (ej. activación de Colaborador en vivo)
                     userRef.onSnapshot(doc => {
                         if (!doc.exists) return;
                         currentUserProfile = doc.data();
                         renderPlanAndUsage(currentUserProfile);
+                        const searchInput = document.getElementById('project-search-input');
+                        renderProjectsList(searchInput ? searchInput.value : '');
                     });
                 } catch (e) {
                     console.error("Error al sincronizar perfil en Firestore:", e);
@@ -1169,6 +1228,9 @@
                             }
                         }
                     } catch (_) {}
+                }
+                if (isSuperAdmin) {
+                    loadAdminColaboradoresDashboard();
                 }
                 loadProjects(user.uid);
             });
@@ -1602,7 +1664,18 @@
                         pubBadgeHtml = `<span class="absolute top-3 left-3 z-10 px-2.5 py-1 rounded-full text-[10px] font-bold bg-red-500/20 text-red-300 border border-red-400/40 backdrop-blur-md flex items-center gap-1"><span class="material-symbols-outlined text-[13px]">cancel</span>Revisión rechazada</span>`;
                     }
 
-                    const canRequestPublish = (proj.status === 'Listo para editar' || proj.status === 'Renderizado') && proj.estado_publicacion !== 'publicada';
+                    const activeUserEmail = (auth.currentUser?.email || '').toLowerCase();
+                    const activeRole = (activeUserEmail === SUPERADMIN_EMAIL.toLowerCase()) ? 'admin' : (currentUserProfile?.role || 'free');
+                    const isAuthorizedForCatalog = (activeRole === 'colaborador' || activeRole === 'admin');
+                    const isReadyStatus = (proj.status === 'Listo para editar' || proj.status === 'Renderizado');
+                    const canShowCatalogAction = isAuthorizedForCatalog && isReadyStatus;
+
+                    let pubBtnLabel = activeRole === 'admin' ? 'Publicar en CineParaCiegos' : 'Enviar a CineParaCiegos';
+                    if (proj.estado_publicacion === 'publicada') {
+                        pubBtnLabel = activeRole === 'admin' ? 'Editar ficha' : 'Publicado';
+                    } else if (proj.estado_publicacion === 'en_revision') {
+                        pubBtnLabel = 'Actualizar envío';
+                    }
 
                     card.innerHTML = `
                         ${pubBadgeHtml}
@@ -1624,16 +1697,16 @@
                                     <span>${new Date(proj.createdAt?.seconds * 1000 || Date.now()).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })}</span>
                                 </p>
                             </div>
-                            <div class="flex items-center justify-between gap-2 pt-3 border-t border-white/5">
+                            <div class="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-white/5">
                                 <span class="inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-semibold ${statusClass}">
                                     <span class="w-1.5 h-1.5 rounded-full ${dotClass} mr-1.5"></span>
                                     ${proj.status}
                                 </span>
                                 <div class="flex items-center gap-2">
-                                    ${canRequestPublish ? `
-                                        <button type="button" class="publish-project-btn px-2.5 py-1 rounded-lg bg-primary/15 hover:bg-primary/25 border border-primary/35 text-primary text-[11px] font-bold flex items-center gap-1 transition-colors" title="Enviar a revisar para publicar">
-                                            <span class="material-symbols-outlined text-[13px]">publish</span>
-                                            <span>${proj.estado_publicacion === 'en_revision' ? 'Actualizar envío' : 'Publicar'}</span>
+                                    ${canShowCatalogAction && (activeRole === 'admin' || proj.estado_publicacion !== 'publicada') ? `
+                                        <button type="button" class="publish-project-btn px-2.5 py-1 rounded-lg bg-primary/15 hover:bg-primary/25 border border-primary/35 text-primary text-[11px] font-bold flex items-center gap-1 transition-colors" title="Abrir formulario de catálogo CineParaCiegos.com">
+                                            <span class="material-symbols-outlined text-[13px]">movie</span>
+                                            <span>${pubBtnLabel}</span>
                                         </button>
                                     ` : ''}
                                     <span class="text-[11px] font-bold text-zinc-400 group-hover:text-white flex items-center gap-0.5 transition-colors">
@@ -1867,67 +1940,9 @@
                         return finalResult.secure_url || finalResult.video_url;
                     };
 
-                    const uploadToCloudinary = async (videoFile) => {
-                        const cloudinaryUrl = 'https://api.cloudinary.com/v1_1/dm9uhr1be/video/upload';
-                        const uploadPreset = 'audescai_preset';
-
-                        return new Promise((resolve, reject) => {
-                            const xhr = new XMLHttpRequest();
-                            xhr.open('POST', cloudinaryUrl, true);
-                            const formData = new FormData();
-                            formData.append('file', videoFile);
-                            formData.append('upload_preset', uploadPreset);
-
-                            xhr.upload.onprogress = (e) => {
-                                if (e.lengthComputable) {
-                                    const uploadProgress = (e.loaded / e.total) * 70;
-                                    const mbUploaded = (e.loaded / (1024 * 1024)).toFixed(1);
-                                    const mbTotal = (e.total / (1024 * 1024)).toFixed(1);
-                                    updateProgressUI(10 + uploadProgress, `Subiendo video (${mbUploaded}MB / ${mbTotal}MB)...`, 'Subiendo');
-                                }
-                            };
-
-                            xhr.onload = () => {
-                                if (xhr.status >= 200 && xhr.status < 300) {
-                                    try {
-                                        const response = JSON.parse(xhr.responseText);
-                                        resolve(response.secure_url);
-                                    } catch (err) {
-                                        reject(new Error('Error al procesar respuesta del servidor'));
-                                    }
-                                } else {
-                                    try {
-                                        const errObj = JSON.parse(xhr.responseText);
-                                        reject(new Error(errObj.error?.message || xhr.statusText));
-                                    } catch (_) {
-                                        reject(new Error('Fallo la subida: ' + xhr.statusText));
-                                    }
-                                }
-                            };
-
-                            xhr.onerror = () => reject(new Error('Error de red en la subida'));
-                            xhr.send(formData);
-                        });
-                    };
-
-                    // Estrategia inteligente y resiliente:
-                    // Si el video es mayor a 80MB (3 min pesado, 15 min, etc.), sube DIRECTO al servidor por fragmentos sin límites
-                    // Si es <= 80MB, intenta Cloudinary y ante cualquier fallo o limitación, cae automáticamente al servidor
+                    // Almacenamiento 100% unificado en el VPS (/app/catalogo/videos): sin Cloudinary ni límites de terceros
                     const uploadVideoResilient = async () => {
-                        const fileSize = file.size;
-                        const needsServerTrim = (userRole === 'free' && maxDurationSecForUpload > 0 && selectedVideoDurationSec > (maxDurationSecForUpload + 2));
-                        const isCloudinaryViable = (fileSize <= 80 * 1024 * 1024) && !needsServerTrim;
-
-                        if (!isCloudinaryViable) {
-                            return await uploadToBackendChunks(file);
-                        }
-
-                        try {
-                            return await uploadToCloudinary(file);
-                        } catch (cErr) {
-                            console.warn('Subida alternativa activada debido a limitación de servicio externo:', cErr);
-                            return await uploadToBackendChunks(file);
-                        }
+                        return await uploadToBackendChunks(file);
                     };
 
                     const thumbnailCapturePromise = captureVideoThumbnail(file);
@@ -1951,6 +1966,7 @@
                         status: 'Procesando',
                         video_url: videoUrl,
                         thumbnailUrl: finalThumbnail,
+                        duration_sec: selectedVideoDurationSec || 0,
                         voice: preSelectedVoice,
                         modo: preSelectedMode,
                         ocr_enabled: preOcrEnabled,
@@ -2187,15 +2203,166 @@
                 }
             });
 
-            // --- MODAL ACCESIBLE DE SOLICITUD DE PUBLICACIÓN DESDE DASHBOARD ---
+            // --- SECCIÓN EN DASHBOARD DEL SUPERADMINISTRADOR: VIDEOS DE COLABORADORES Y CATÁLOGO ---
+            const dashAdminCatalogCache = new Map();
+
+            function escapeHtmlDash(s) {
+                return String(s || '')
+                    .replace(/&/g, '&amp;')
+                    .replace(/</g, '&lt;')
+                    .replace(/>/g, '&gt;')
+                    .replace(/"/g, '&quot;')
+                    .replace(/'/g, '&#39;');
+            }
+
+            function loadAdminColaboradoresDashboard() {
+                const sec = document.getElementById('admin-colaboradores-section');
+                const listEl = document.getElementById('dash-admin-colab-list');
+                const countEl = document.getElementById('dash-admin-colab-count');
+                if (!sec || !listEl) return;
+                sec.classList.remove('hidden');
+
+                db.collection('catalogo_peliculas').onSnapshot((snap) => {
+                    const items = [];
+                    dashAdminCatalogCache.clear();
+                    snap.forEach(doc => {
+                        const d = doc.data() || {};
+                        const pid = d.proyecto_id || doc.id;
+                        const item = { id: pid, proyecto_id: pid, ...d };
+                        dashAdminCatalogCache.set(pid, item);
+                        items.push(item);
+                    });
+
+                    if (countEl) {
+                        const pubCnt = items.filter(x => x.publicada === true).length;
+                        countEl.textContent = `${items.length} obras (${pubCnt} en CineParaCiegos.com)`;
+                    }
+
+                    if (items.length === 0) {
+                        listEl.innerHTML = `<div class="p-6 rounded-2xl bg-white/[0.02] border border-white/5 text-center text-xs text-zinc-400">Aún no hay videos enviados por Colaboradores.</div>`;
+                        return;
+                    }
+
+                    listEl.innerHTML = items.map(item => {
+                        const pid = escapeHtmlDash(item.proyecto_id || item.id);
+                        const titulo = escapeHtmlDash(item.titulo || 'Sin título');
+                        const email = escapeHtmlDash(item.email_creador || 'Administrador');
+                        const isPub = Boolean(item.publicada);
+                        const hasEditorProj = Boolean(item.uid_creador && (item.video_source_url || item.bloques_count !== undefined));
+                        const editorHref = hasEditorProj
+                            ? `editor.html?project=${encodeURIComponent(item.proyecto_id || item.id)}&owner=${encodeURIComponent(item.uid_creador)}`
+                            : '';
+
+                        return `
+                            <div class="p-3.5 rounded-2xl bg-surface-container-high/70 border border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:border-white/20 transition-all">
+                                <div class="min-w-0 flex-1">
+                                    <div class="flex flex-wrap items-center gap-2">
+                                        <span class="text-sm font-bold text-white truncate">${titulo}</span>
+                                        ${isPub
+                                            ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/35">En CineParaCiegos.com (${item.tipo_medio === 'video' ? 'MP4' : 'MP3'})</span>`
+                                            : `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/35">${item.estado === 'retirada' ? 'Fuera de catálogo' : 'En revisión'}</span>`
+                                        }
+                                    </div>
+                                    <p class="text-[11px] text-zinc-400 mt-0.5">
+                                        Proveniente de: <strong class="text-zinc-200 font-mono">${email}</strong>
+                                        ${item.duracion ? `<span class="text-zinc-500"> · ${escapeHtmlDash(item.duracion)}</span>` : ''}
+                                    </p>
+                                </div>
+                                <div class="flex flex-wrap items-center gap-2 shrink-0">
+                                    ${editorHref ? `
+                                        <a href="${editorHref}" class="px-3 py-1.5 rounded-xl bg-surface-container hover:bg-white/10 border border-white/15 text-zinc-200 hover:text-white text-xs font-bold flex items-center gap-1.5 transition-all">
+                                            <span class="material-symbols-outlined text-[15px] text-accent">movie_edit</span>
+                                            <span>Ver en el Editor</span>
+                                        </a>
+                                    ` : ''}
+                                    ${isPub ? `
+                                        <button type="button" onclick="window.openAdminDashCatalogItem('${pid}')"
+                                            class="px-2.5 py-1.5 rounded-xl bg-surface-container hover:bg-white/10 border border-white/10 text-zinc-300 hover:text-white text-xs font-semibold">
+                                            Formulario
+                                        </button>
+                                        <button type="button" onclick="window.quitarAdminDashCatalogItem('${pid}', this)"
+                                            class="px-3.5 py-1.5 rounded-xl bg-red-950/60 hover:bg-red-900/70 border border-red-700/40 text-red-300 hover:text-white text-xs font-bold flex items-center gap-1 transition-all">
+                                            <span class="material-symbols-outlined text-[15px]">remove_circle</span>
+                                            <span>Quitar de CineParaCiegos.com</span>
+                                        </button>
+                                    ` : `
+                                        <button type="button" onclick="window.openAdminDashCatalogItem('${pid}')"
+                                            class="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1 shadow-md transition-all">
+                                            <span class="material-symbols-outlined text-[15px]">add_circle</span>
+                                            <span>Agregar a CineParaCiegos.com</span>
+                                        </button>
+                                    `}
+                                </div>
+                            </div>
+                        `;
+                    }).join('');
+                });
+            }
+
+            window.openAdminDashCatalogItem = function(pid) {
+                const catItem = dashAdminCatalogCache.get(pid);
+                if (!catItem) return;
+                window.openDashboardPublishModal({
+                    id: catItem.proyecto_id || catItem.id,
+                    uid_creador: catItem.uid_creador || '',
+                    email_creador: catItem.email_creador || '',
+                    titulo_publicacion: catItem.titulo || '',
+                    genero_publicacion: catItem.genero || 'Cortometraje',
+                    sinopsis_publicacion: catItem.sinopsis || '',
+                    duracion_publicacion: catItem.duracion || '',
+                    portada_publicacion_url: catItem.portada_directa_url || catItem.portada_url || catItem.portada_preview_url || '',
+                    audio_publicacion_url: catItem.custom_audio_url || '',
+                    thumbnailUrl: catItem.portada_url || catItem.portada_preview_url || '',
+                    video_url: catItem.video_source_url || '',
+                    tipo_medio: catItem.tipo_medio || 'audio',
+                    isFromAdminQueue: true
+                });
+            };
+
+            window.quitarAdminDashCatalogItem = async function(pid, btnEl) {
+                if (!auth.currentUser) return;
+                const item = dashAdminCatalogCache.get(pid);
+                if (!confirm(`¿Quitar "${item?.titulo || pid}" del catálogo público de CineParaCiegos.com?`)) return;
+                const orig = btnEl.innerHTML;
+                btnEl.disabled = true;
+                btnEl.innerHTML = 'Quitando...';
+                try {
+                    const idToken = await auth.currentUser.getIdToken(true);
+                    const res = await fetch(`${FLASK_API}/api/admin/catalogo/${encodeURIComponent(pid)}/quitar`, {
+                        method: 'POST',
+                        headers: {
+                            'Authorization': `Bearer ${idToken}`,
+                            'Content-Type': 'application/json'
+                        },
+                        body: JSON.stringify({ eliminar_definitivo: false })
+                    });
+                    const data = await res.json().catch(() => ({}));
+                    if (!res.ok) throw new Error(data.message || `Error (${res.status})`);
+                    showToast('Obra retirada de CineParaCiegos.com.', 'info');
+                } catch (err) {
+                    showToast(err.message || 'Error al quitar del catálogo.', 'error');
+                    btnEl.disabled = false;
+                    btnEl.innerHTML = orig;
+                }
+            };
+
+            // --- MODAL UNIFICADO DE FORMULARIO GUARDADO (COLABORADOR -> ENVIAR A ADMIN | ADMIN -> PUBLICAR EN CINEPARACIEGOS.COM) ---
             let selectedProjectForPublish = null;
             const dashPubModal = document.getElementById('dash-publish-modal');
             const dashPubForm = document.getElementById('dash-publish-form');
             const dashPubTitulo = document.getElementById('dash-pub-titulo');
             const dashPubGenero = document.getElementById('dash-pub-genero');
-            const dashPubDuracion = document.getElementById('dash-pub-duracion');
             const dashPubSinopsis = document.getElementById('dash-pub-sinopsis');
             const dashPubPortada = document.getElementById('dash-pub-portada');
+            const dashPubPortadaUrl = document.getElementById('dash-pub-portada-url');
+            const dashPubAudioFile = document.getElementById('dash-pub-audio-file');
+            const dashPubAudioUrl = document.getElementById('dash-pub-audio-url');
+            const dashPubRightsWrap = document.getElementById('dash-pub-rights-wrap');
+            const dashPubRightsCheck = document.getElementById('dash-pub-rights-check');
+            const dashPubAdminFormatBox = document.getElementById('dash-pub-admin-format-box');
+            const dashPubAudioLabel = document.getElementById('dash-pub-audio-label');
+            const dashPubSubmitLabel = document.getElementById('dash-pub-submit-label');
+            const dashPubDurBadge = document.getElementById('dash-pub-dur-badge');
             const dashPubPreview = document.getElementById('dash-pub-preview');
             const dashPubPlaceholder = document.getElementById('dash-pub-placeholder');
             const dashPubSubmitBtn = document.getElementById('dash-pub-submit-btn');
@@ -2204,12 +2371,53 @@
                 selectedProjectForPublish = proj;
                 if (!dashPubModal) return;
                 dashPubForm?.reset();
+
+                const isSuper = (auth.currentUser?.email || '').toLowerCase() === SUPERADMIN_EMAIL.toLowerCase();
+
                 dashPubTitulo.value = proj.titulo_publicacion || proj.name || '';
                 dashPubSinopsis.value = proj.sinopsis_publicacion || '';
                 dashPubGenero.value = proj.genero_publicacion || 'Cortometraje';
-                dashPubDuracion.value = proj.duracion_publicacion || '';
-                if (proj.thumbnailUrl) {
-                    dashPubPreview.src = proj.thumbnailUrl;
+                if (dashPubPortadaUrl) dashPubPortadaUrl.value = proj.portada_publicacion_url || '';
+                if (dashPubAudioUrl) dashPubAudioUrl.value = proj.audio_publicacion_url || '';
+
+                if (dashPubDurBadge) {
+                    if (proj.duracion_publicacion) {
+                        dashPubDurBadge.textContent = `Duración: ${proj.duracion_publicacion}`;
+                    } else if (proj.duration_sec > 0) {
+                        const m = Math.floor(proj.duration_sec / 60);
+                        const s = Math.round(proj.duration_sec % 60);
+                        dashPubDurBadge.textContent = `Duración detectada: ${m > 0 ? m + ' min ' : ''}${s} s`;
+                    } else {
+                        dashPubDurBadge.textContent = 'Duración autodetectada al guardar';
+                    }
+                }
+
+                if (isSuper) {
+                    dashPubAdminFormatBox?.classList.remove('hidden');
+                    dashPubRightsWrap?.classList.add('hidden');
+                    if (dashPubRightsCheck) dashPubRightsCheck.required = false;
+                    if (dashPubAudioFile) dashPubAudioFile.accept = '.mp3,.wav,.mp4,audio/mpeg,audio/wav,video/mp4';
+                    if (dashPubAudioLabel) dashPubAudioLabel.textContent = 'Audio Audiodescrito (.MP3 .wav .mp4) *';
+                    if (dashPubSubmitLabel) dashPubSubmitLabel.textContent = 'Publicar en CineParaCiegos.com';
+                    const fmtVideo = document.getElementById('dash-fmt-video');
+                    const fmtAudio = document.getElementById('dash-fmt-audio');
+                    if (proj.tipo_medio === 'video' && fmtVideo) fmtVideo.checked = true;
+                    else if (fmtAudio) fmtAudio.checked = true;
+                } else {
+                    dashPubAdminFormatBox?.classList.add('hidden');
+                    dashPubRightsWrap?.classList.remove('hidden');
+                    if (dashPubRightsCheck) {
+                        dashPubRightsCheck.required = true;
+                        dashPubRightsCheck.checked = Boolean(proj.acepta_derechos_autor);
+                    }
+                    if (dashPubAudioFile) dashPubAudioFile.accept = '.mp3,.wav,audio/mpeg,audio/wav';
+                    if (dashPubAudioLabel) dashPubAudioLabel.textContent = 'Audio Audiodescrito (.MP3 .wav) *';
+                    if (dashPubSubmitLabel) dashPubSubmitLabel.textContent = 'Enviar al Administrador';
+                }
+
+                const coverSrc = proj.portada_publicacion_url || proj.thumbnailUrl || '';
+                if (coverSrc) {
+                    dashPubPreview.src = coverSrc;
                     dashPubPreview.classList.remove('hidden');
                     dashPubPlaceholder.classList.add('hidden');
                 } else {
@@ -2253,6 +2461,30 @@
                 reader.readAsDataURL(f);
             });
 
+            dashPubAudioFile?.addEventListener('change', (e) => {
+                const f = e.target.files?.[0];
+                if (!f) return;
+                const isSuper = (auth.currentUser?.email || '').toLowerCase() === SUPERADMIN_EMAIL.toLowerCase();
+                if (f.name.toLowerCase().endsWith('.mp4') && !isSuper) {
+                    showToast('El formato .MP4 directo solo está permitido para el Administrador.', 'error');
+                    dashPubAudioFile.value = '';
+                    return;
+                }
+                const probe = document.createElement(f.name.toLowerCase().endsWith('.mp4') ? 'video' : 'audio');
+                probe.preload = 'metadata';
+                const objUrl = URL.createObjectURL(f);
+                probe.onloadedmetadata = () => {
+                    if (isFinite(probe.duration) && probe.duration > 0 && dashPubDurBadge) {
+                        const m = Math.floor(probe.duration / 60);
+                        const s = Math.round(probe.duration % 60);
+                        dashPubDurBadge.textContent = `Duración detectada: ${m > 0 ? m + ' min ' : ''}${s} s`;
+                    }
+                    URL.revokeObjectURL(objUrl);
+                };
+                probe.onerror = () => URL.revokeObjectURL(objUrl);
+                probe.src = objUrl;
+            });
+
             dashPubForm?.addEventListener('submit', async (e) => {
                 e.preventDefault();
                 const user = auth.currentUser;
@@ -2260,22 +2492,28 @@
 
                 const isSuper = (user.email || '').toLowerCase() === SUPERADMIN_EMAIL.toLowerCase();
                 if (!user.emailVerified && !isSuper) {
-                    showToast('Debes verificar tu correo electrónico antes de solicitar publicación.', 'warn');
+                    showToast('Debes verificar tu correo electrónico primero.', 'warn');
                     return;
                 }
 
                 const titulo = (dashPubTitulo.value || '').trim();
                 const sinopsis = (dashPubSinopsis.value || '').trim();
-                const genero = dashPubGenero.value || 'Cortometraje';
-                const duracion = (dashPubDuracion.value || '').trim();
-                if (!titulo || !sinopsis) {
-                    showToast('El título y la sinopsis son obligatorios.', 'warn');
+                const genero = (dashPubGenero.value || 'Cortometraje').trim();
+                const portadaUrlVal = (dashPubPortadaUrl?.value || '').trim();
+                const audioUrlVal = (dashPubAudioUrl?.value || '').trim();
+
+                if (!titulo || !genero || !sinopsis) {
+                    showToast('Título, Género y Sinopsis accesible son obligatorios.', 'warn');
+                    return;
+                }
+                if (!isSuper && dashPubRightsCheck && !dashPubRightsCheck.checked) {
+                    showToast('Debes confirmar que eres autor independiente o posees los derechos de la obra.', 'warn');
                     return;
                 }
 
                 dashPubSubmitBtn.disabled = true;
                 const origTxt = dashPubSubmitBtn.innerHTML;
-                dashPubSubmitBtn.innerHTML = '<span class="material-symbols-outlined text-[16px] animate-spin">progress_activity</span><span>Enviando...</span>';
+                dashPubSubmitBtn.innerHTML = `<span class="material-symbols-outlined text-[16px] animate-spin">progress_activity</span><span>${isSuper ? 'Publicando...' : 'Enviando al Administrador...'}</span>`;
 
                 try {
                     const idToken = await user.getIdToken(true);
@@ -2283,14 +2521,31 @@
                     fd.append('titulo', titulo);
                     fd.append('sinopsis', sinopsis);
                     fd.append('genero', genero);
-                    fd.append('duracion', duracion);
                     fd.append('video_url', selectedProjectForPublish.video_url || '');
                     fd.append('thumbnail_url', selectedProjectForPublish.thumbnailUrl || '');
+                    if (portadaUrlVal) fd.append('portada_url', portadaUrlVal);
+                    if (audioUrlVal) fd.append(isSuper ? 'media_url' : 'audio_url', audioUrlVal);
                     if (dashPubPortada?.files?.[0]) {
                         fd.append('portada', dashPubPortada.files[0]);
                     }
+                    if (dashPubAudioFile?.files?.[0]) {
+                        fd.append(isSuper ? 'media_file' : 'audio_file', dashPubAudioFile.files[0]);
+                    }
 
-                    const res = await fetch(`${FLASK_API}/api/proyectos/${encodeURIComponent(selectedProjectForPublish.id)}/solicitar-publicacion`, {
+                    let endpointUrl = '';
+                    if (isSuper) {
+                        const fmtSel = document.querySelector('input[name="dash_admin_formato"]:checked')?.value || 'audio';
+                        fd.append('formato_publicacion', fmtSel);
+                        if (selectedProjectForPublish.uid_creador) {
+                            fd.append('owner_uid', selectedProjectForPublish.uid_creador);
+                        }
+                        endpointUrl = `${FLASK_API}/api/admin/catalogo/${encodeURIComponent(selectedProjectForPublish.id)}/aprobar`;
+                    } else {
+                        fd.append('acepta_derechos', 'true');
+                        endpointUrl = `${FLASK_API}/api/proyectos/${encodeURIComponent(selectedProjectForPublish.id)}/solicitar-publicacion`;
+                    }
+
+                    const res = await fetch(endpointUrl, {
                         method: 'POST',
                         headers: { 'Authorization': `Bearer ${idToken}` },
                         body: fd
@@ -2300,10 +2555,10 @@
                         throw new Error(resData.message || `Error del servidor (${res.status})`);
                     }
                     closeDashboardPublishModal();
-                    showToast('¡Proyecto enviado a revisión para publicar!', 'success');
+                    showToast(resData.message || (isSuper ? '¡Publicado en CineParaCiegos.com!' : '¡Enviado al Administrador para revisión!'), 'success');
                 } catch (err) {
                     console.error('[Dashboard Publish Error]:', err);
-                    showToast(err.message || 'No se pudo enviar a revisión.', 'error');
+                    showToast(err.message || 'No se pudo completar el envío.', 'error');
                 } finally {
                     dashPubSubmitBtn.disabled = false;
                     dashPubSubmitBtn.innerHTML = origTxt;
@@ -2312,76 +2567,116 @@
         });
     </script>
 
-    <!-- MODAL ACCESIBLE: ENVIAR A REVISAR PARA PUBLICAR (DESDE DASHBOARD) -->
+    <!-- MODAL ACCESIBLE: FORMULARIO GUARDADO DE PELÍCULA PARA CINEPARACIEGOS.COM -->
     <div id="dash-publish-modal" role="dialog" aria-modal="true" aria-labelledby="dash-pub-title"
         class="fixed inset-0 z-50 hidden opacity-0 transition-opacity duration-200 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
-        <div class="glass-panel bg-surface-container w-full max-w-lg rounded-2xl border border-white/15 shadow-2xl overflow-hidden max-h-[92vh] flex flex-col">
+        <div class="glass-panel bg-surface-container w-full max-w-xl rounded-2xl border border-white/15 shadow-2xl overflow-hidden max-h-[92vh] flex flex-col">
             <div class="flex items-center justify-between px-5 py-4 border-b border-white/10">
                 <div class="flex items-center gap-2.5">
-                    <div class="w-9 h-9 rounded-xl bg-primary/15 border border-primary/30 flex items-center justify-center text-primary">
-                        <span class="material-symbols-outlined text-[20px]">publish</span>
-                    </div>
+                    <div class="w-9 h-9 rounded-xl bg-primary/15 border border-primary/30 flex items-center justify-center text-lg">🎬</div>
                     <div>
-                        <h3 id="dash-pub-title" class="text-sm font-bold text-white">Enviar a revisar para publicar</h3>
-                        <p class="text-[11px] text-zinc-400">Exportación ligera exclusiva en MP3 + portada WebP al catálogo.</p>
+                        <h3 id="dash-pub-title" class="text-sm font-bold text-white">Subir película al catálogo</h3>
+                        <p id="dash-pub-dur-badge" class="text-[11px] text-emerald-400 font-medium">Duración autodetectada</p>
                     </div>
                 </div>
                 <button type="button" id="close-dash-pub-btn" aria-label="Cerrar modal" class="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/10">
-                    <span class="material-symbols-outlined text-[20px]">close</span>
+                    ✕
                 </button>
             </div>
-            <form id="dash-publish-form" class="p-5 space-y-4 overflow-y-auto">
-                <div>
-                    <label for="dash-pub-titulo" class="block text-xs font-semibold text-white mb-1">Título <span class="text-red-400">*</span></label>
-                    <input id="dash-pub-titulo" type="text" required maxlength="140" placeholder="Título de la película o video"
-                        class="w-full bg-surface-container-high border border-white/10 rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-primary" />
-                </div>
+            <form id="dash-publish-form" class="p-5 space-y-4 overflow-y-auto text-xs">
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                        <label for="dash-pub-genero" class="block text-xs font-semibold text-white mb-1">Género <span class="text-red-400">*</span></label>
-                        <select id="dash-pub-genero" required
-                            class="w-full bg-surface-container-high border border-white/10 rounded-xl px-3 py-2.5 text-xs text-white focus:outline-none focus:border-primary">
-                            <option value="Drama">Drama</option>
-                            <option value="Terror">Terror</option>
-                            <option value="Comedia">Comedia</option>
-                            <option value="Documental">Documental</option>
-                            <option value="Cortometraje" selected>Cortometraje</option>
-                            <option value="Acción">Acción</option>
-                            <option value="Ciencia Ficción">Ciencia Ficción</option>
-                            <option value="Suspenso">Suspenso</option>
-                            <option value="Animación">Animación</option>
-                            <option value="Educativo">Educativo</option>
-                        </select>
+                        <label for="dash-pub-titulo" class="block font-semibold text-white mb-1">Título de la obra *</label>
+                        <input id="dash-pub-titulo" type="text" required maxlength="140" placeholder="Ej: El laberinto del silencio"
+                            class="w-full bg-surface-container-high border border-white/10 rounded-xl px-3.5 py-2.5 text-white focus:outline-none focus:border-primary" />
                     </div>
                     <div>
-                        <label for="dash-pub-duracion" class="block text-xs font-semibold text-white mb-1">Duración (opcional)</label>
-                        <input id="dash-pub-duracion" type="text" placeholder="Ej: 12:30"
-                            class="w-full bg-surface-container-high border border-white/10 rounded-xl px-3.5 py-2.5 text-xs text-white font-mono focus:outline-none focus:border-primary" />
+                        <label for="dash-pub-genero" class="block font-semibold text-white mb-1">Género *</label>
+                        <input id="dash-pub-genero" type="text" list="dash-generos-datalist" required placeholder="Drama, Acción, Cortometraje..."
+                            class="w-full bg-surface-container-high border border-white/10 rounded-xl px-3.5 py-2.5 text-white focus:outline-none focus:border-primary" />
+                        <datalist id="dash-generos-datalist">
+                            <option value="Drama"></option>
+                            <option value="Acción"></option>
+                            <option value="Comedia"></option>
+                            <option value="Ciencia Ficción"></option>
+                            <option value="Suspenso"></option>
+                            <option value="Terror"></option>
+                            <option value="Documental"></option>
+                            <option value="Animación"></option>
+                            <option value="Romance"></option>
+                            <option value="Cortometraje"></option>
+                        </datalist>
                     </div>
                 </div>
+
                 <div>
-                    <label for="dash-pub-sinopsis" class="block text-xs font-semibold text-white mb-1">Sinopsis <span class="text-red-400">*</span></label>
-                    <textarea id="dash-pub-sinopsis" rows="3" required maxlength="1200" placeholder="Describe la obra para el catálogo accesible..."
-                        class="w-full bg-surface-container-high border border-white/10 rounded-xl p-3 text-xs text-white focus:outline-none focus:border-primary resize-none"></textarea>
+                    <label for="dash-pub-sinopsis" class="block font-semibold text-white mb-1">Sinopsis accesible *</label>
+                    <textarea id="dash-pub-sinopsis" rows="3" required maxlength="1200" placeholder="Describe brevemente la trama accesible de la película o cortometraje..."
+                        class="w-full bg-surface-container-high border border-white/10 rounded-xl p-3 text-white focus:outline-none focus:border-primary resize-none"></textarea>
                 </div>
-                <div>
-                    <label for="dash-pub-portada" class="block text-xs font-semibold text-white mb-1">Portada (opcional · se convierte a WebP)</label>
+
+                <!-- Opción exclusiva del Administrador al publicar proyectos en CineParaCiegos.com -->
+                <div id="dash-pub-admin-format-box" class="hidden p-3.5 rounded-xl bg-primary/10 border border-primary/30 space-y-2">
+                    <p class="font-bold text-white">Formato de publicación en CineParaCiegos.com (Administrador):</p>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <label class="flex items-center gap-2 p-2.5 rounded-xl bg-black/30 border border-white/10 cursor-pointer hover:border-accent">
+                            <input type="radio" name="dash_admin_formato" id="dash-fmt-audio" value="audio" checked />
+                            <span><strong>Solo Audio (.MP3)</strong> · Ligero 96k</span>
+                        </label>
+                        <label class="flex items-center gap-2 p-2.5 rounded-xl bg-black/30 border border-white/10 cursor-pointer hover:border-primary">
+                            <input type="radio" name="dash_admin_formato" id="dash-fmt-video" value="video" />
+                            <span><strong>Video Completo (.MP4)</strong> · Streaming</span>
+                        </label>
+                    </div>
+                </div>
+
+                <!-- Portada WebP -->
+                <div class="p-3.5 rounded-xl bg-white/[0.03] border border-dashed border-white/15 space-y-2.5">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <label for="dash-pub-portada" class="font-semibold text-white">Portada (WebP) *</label>
+                        <span class="px-2 py-0.5 rounded-full bg-accent/15 text-accent text-[10px] font-bold">Convierte JPG/PNG a WebP automáticamente</span>
+                    </div>
                     <div class="flex items-center gap-3">
                         <div class="w-20 h-14 rounded-lg bg-black/50 border border-white/10 overflow-hidden shrink-0 flex items-center justify-center">
                             <img id="dash-pub-preview" alt="Vista previa de portada" class="hidden w-full h-full object-cover" />
                             <span id="dash-pub-placeholder" class="material-symbols-outlined text-zinc-500 text-[22px]">image</span>
                         </div>
-                        <input id="dash-pub-portada" type="file" accept="image/png,image/jpeg,image/webp"
+                        <input id="dash-pub-portada" type="file" accept="image/webp,image/png,image/jpeg,image/avif"
                             class="block w-full text-xs text-zinc-300 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-primary/20 file:text-primary hover:file:bg-primary/30 cursor-pointer" />
                     </div>
+                    <input id="dash-pub-portada-url" type="url" placeholder="O pega la URL directa de la portada WebP"
+                        class="w-full bg-surface-container-high border border-white/10 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-primary" />
                 </div>
+
+                <!-- Audio Audiodescrito -->
+                <div class="p-3.5 rounded-xl bg-white/[0.03] border border-dashed border-white/15 space-y-2">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <label for="dash-pub-audio-file" id="dash-pub-audio-label" class="font-semibold text-white">Audio Audiodescrito (.MP3 .wav) *</label>
+                        <span class="text-[10px] text-emerald-400 font-semibold">Por defecto usa la audiodescripción de tu proyecto</span>
+                    </div>
+                    <input id="dash-pub-audio-file" type="file" accept=".mp3,.wav,audio/mpeg,audio/wav"
+                        class="block w-full text-xs text-zinc-300 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-surface-container-highest file:text-white hover:file:bg-primary cursor-pointer" />
+                    <input id="dash-pub-audio-url" type="url" placeholder="O pega la URL directa del archivo MP3 (opcional si usas el audio del proyecto)"
+                        class="w-full bg-surface-container-high border border-white/10 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-primary" />
+                </div>
+
+                <!-- Declaración explícita de autor independiente y derechos -->
+                <div id="dash-pub-rights-wrap" class="p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30">
+                    <label class="flex items-start gap-2.5 cursor-pointer">
+                        <input id="dash-pub-rights-check" type="checkbox" class="mt-0.5 rounded border-emerald-400/50 text-emerald-500 focus:ring-emerald-500" />
+                        <span class="text-[11px] text-zinc-200 leading-relaxed">
+                            <strong>Declaración de autoría y derechos:</strong> Confirmo que soy autor independiente o cuento con los derechos legales de esta película/obra, y la envío primero a revisión del <strong>Editor Administrador</strong> para su posible publicación en <strong>cineparaciegos.com</strong>.
+                        </span>
+                    </label>
+                </div>
+
                 <div class="pt-3 border-t border-white/10 flex justify-end gap-2">
-                    <button type="button" id="cancel-dash-pub-btn" class="px-4 py-2 rounded-xl bg-surface-container-high text-xs text-zinc-300 hover:text-white">
+                    <button type="button" id="cancel-dash-pub-btn" class="px-4 py-2.5 rounded-xl bg-surface-container-high text-xs text-zinc-300 hover:text-white font-semibold">
                         Cancelar
                     </button>
-                    <button type="submit" id="dash-pub-submit-btn" class="px-5 py-2 rounded-xl bg-primary hover:bg-primary-hover text-white font-bold text-xs flex items-center gap-1.5 shadow-lg">
-                        <span class="material-symbols-outlined text-[16px]">send</span>
-                        <span>Enviar a revisión</span>
+                    <button type="submit" id="dash-pub-submit-btn" class="px-5 py-2.5 rounded-xl bg-primary hover:bg-primary-hover text-white font-bold text-xs flex items-center gap-1.5 shadow-lg">
+                        <span class="material-symbols-outlined text-[16px]">publish</span>
+                        <span id="dash-pub-submit-label">Enviar al Administrador</span>
                     </button>
                 </div>
             </form>
