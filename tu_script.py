@@ -11,10 +11,11 @@ import uuid
 import math
 import shutil
 import re
+import io
 import traceback
-from datetime import datetime
+from datetime import datetime, timezone
 from functools import wraps
-from urllib.parse import urlparse
+from urllib.parse import urlparse, quote
 
 # Forzar actualización de edge-tts en el arranque (necesario por tokens de voz de Microsoft)
 try:
@@ -24,11 +25,18 @@ try:
 except Exception as e:
     print(f"[Startup Warning] No se pudo forzar la actualización de edge-tts: {e}")
 
-# Configuración del entorno base
+# Configuración del entorno base y volumen persistente del catálogo (/app/catalogo en Coolify)
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 CARPETA_AUDIOS = os.path.join(BASE_DIR, "TEMP_PROCESAMIENTO")
 os.makedirs(CARPETA_AUDIOS, exist_ok=True)
 TEMP_DIR = CARPETA_AUDIOS
+
+CATALOGO_DIR = os.environ.get(
+    "CATALOGO_DIR",
+    "/app/catalogo" if os.name != "nt" else os.path.join(BASE_DIR, "catalogo")
+)
+os.makedirs(CATALOGO_DIR, exist_ok=True)
+FIREBASE_PROJECT_ID = os.environ.get("FIREBASE_PROJECT_ID", "audescai-tech").strip()
 
 # Carga de variables de entorno desde archivo .env local
 def cargar_env():
@@ -110,7 +118,8 @@ install_dep("silero-vad")
 install_dep("celery")
 install_dep("redis")
 install_dep("Pillow")
-from PIL import Image
+install_dep("firebase-admin")
+from PIL import Image, ImageOps
 
 import edge_tts
 from silero_vad import load_silero_vad, get_speech_timestamps, read_audio
@@ -2334,6 +2343,935 @@ def serve_video_stream(filename):
     resp.headers['Access-Control-Allow-Origin'] = '*'
     resp.headers['Access-Control-Expose-Headers'] = 'Content-Range, Content-Length, Accept-Ranges'
     resp.headers['Accept-Ranges'] = 'bytes'
+    return resp
+
+
+# ==============================================================================
+# FLUJO DE PUBLICACIÓN AL CATÁLOGO (SOLO AUDIO MP3 96K + PORTADA WEBP EN /app/catalogo)
+# ==============================================================================
+import firebase_admin
+from firebase_admin import credentials as fb_credentials, auth as fb_auth, firestore as fb_firestore
+from google.oauth2 import id_token as google_id_token
+from google.auth.transport import requests as google_auth_requests
+
+_FIREBASE_ADMIN_HAS_CREDS = False
+_FIREBASE_DB_CLIENT = None
+_GOOGLE_AUTH_REQ = google_auth_requests.Request()
+
+def _inicializar_firebase_admin():
+    """
+    Inicializa Firebase Admin SDK para el proyecto audescai-tech.
+    - Si existe FIREBASE_SERVICE_ACCOUNT_JSON (JSON o Base64), GOOGLE_APPLICATION_CREDENTIALS
+      o /app/catalogo/serviceAccountKey.json, activa escritura directa con privilegios de Admin SDK.
+    - Si no se ha configurado clave privada en el contenedor, inicializa con projectId='audescai-tech'
+      para verificar criptográficamente ID Tokens y opera contra Firestore REST v1 con el Bearer token verificado.
+    """
+    global _FIREBASE_ADMIN_HAS_CREDS, _FIREBASE_DB_CLIENT
+    if firebase_admin._apps:
+        return
+
+    raw_sa = (os.environ.get("FIREBASE_SERVICE_ACCOUNT_JSON") or "").strip()
+    gac_path = (os.environ.get("GOOGLE_APPLICATION_CREDENTIALS") or "").strip()
+    vol_sa_path = os.path.join(CATALOGO_DIR, "serviceAccountKey.json")
+
+    try:
+        if raw_sa:
+            if not raw_sa.startswith("{"):
+                raw_sa = base64.b64decode(raw_sa).decode("utf-8")
+            sa_dict = json.loads(raw_sa)
+            cred = fb_credentials.Certificate(sa_dict)
+            firebase_admin.initialize_app(cred, {"projectId": FIREBASE_PROJECT_ID})
+            _FIREBASE_ADMIN_HAS_CREDS = True
+        elif gac_path and os.path.exists(gac_path):
+            cred = fb_credentials.Certificate(gac_path)
+            firebase_admin.initialize_app(cred, {"projectId": FIREBASE_PROJECT_ID})
+            _FIREBASE_ADMIN_HAS_CREDS = True
+        elif os.path.exists(vol_sa_path):
+            cred = fb_credentials.Certificate(vol_sa_path)
+            firebase_admin.initialize_app(cred, {"projectId": FIREBASE_PROJECT_ID})
+            _FIREBASE_ADMIN_HAS_CREDS = True
+        else:
+            firebase_admin.initialize_app(options={"projectId": FIREBASE_PROJECT_ID})
+            _FIREBASE_ADMIN_HAS_CREDS = False
+
+        if _FIREBASE_ADMIN_HAS_CREDS:
+            _FIREBASE_DB_CLIENT = fb_firestore.client()
+            print(f"[Firebase Admin] Inicializado con Service Account para proyecto '{FIREBASE_PROJECT_ID}'.", flush=True)
+        else:
+            print(f"[Firebase Admin] Inicializado en modo verificación JWT + Firestore REST para '{FIREBASE_PROJECT_ID}'.", flush=True)
+    except Exception as e_fb:
+        print(f"[Firebase Admin Warning] Error al inicializar firebase_admin: {e_fb}", flush=True)
+
+_inicializar_firebase_admin()
+
+def verificar_token_firebase_request():
+    """
+    Extrae y verifica criptográficamente el Firebase ID Token del header Authorization: Bearer <token>.
+    Retorna dict con uid, email, email_verified, raw_token o lanza ValueError/PermissionError.
+    """
+    auth_header = (request.headers.get("Authorization") or "").strip()
+    token = ""
+    if auth_header.lower().startswith("bearer "):
+        token = auth_header[7:].strip()
+    elif request.headers.get("X-Firebase-Token"):
+        token = request.headers.get("X-Firebase-Token").strip()
+    elif request.is_json and isinstance(request.json, dict) and request.json.get("id_token"):
+        token = str(request.json.get("id_token")).strip()
+    elif request.form and request.form.get("id_token"):
+        token = str(request.form.get("id_token")).strip()
+
+    if not token:
+        raise PermissionError("Falta token de autenticación Firebase (Authorization: Bearer <idToken>).")
+
+    decoded = None
+    try:
+        decoded = fb_auth.verify_id_token(token)
+    except Exception:
+        decoded = google_id_token.verify_firebase_token(token, _GOOGLE_AUTH_REQ, audience=FIREBASE_PROJECT_ID)
+
+    if not decoded:
+        raise PermissionError("Token de Firebase inválido o expirado.")
+
+    uid = decoded.get("uid") or decoded.get("user_id") or decoded.get("sub")
+    email = (decoded.get("email") or "").strip().lower()
+    email_verified = bool(decoded.get("email_verified", False))
+    if not uid:
+        raise PermissionError("El token de Firebase no contiene un UID válido.")
+
+    return {
+        "uid": uid,
+        "email": email,
+        "email_verified": email_verified,
+        "raw_token": token
+    }
+
+def _py_to_firestore_val(val):
+    if val == "__SERVER_TIMESTAMP__":
+        return {"timestampValue": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")}
+    if val is None:
+        return {"nullValue": None}
+    if isinstance(val, bool):
+        return {"booleanValue": val}
+    if isinstance(val, int):
+        return {"integerValue": str(val)}
+    if isinstance(val, float):
+        return {"doubleValue": val}
+    if isinstance(val, str):
+        return {"stringValue": val}
+    if isinstance(val, list):
+        return {"arrayValue": {"values": [_py_to_firestore_val(x) for x in val]}}
+    if isinstance(val, dict):
+        return {"mapValue": {"fields": {str(k): _py_to_firestore_val(v) for k, v in val.items()}}}
+    return {"stringValue": str(val)}
+
+def _firestore_val_to_py(fval):
+    if not isinstance(fval, dict):
+        return None
+    if "stringValue" in fval:
+        return fval["stringValue"]
+    if "booleanValue" in fval:
+        return bool(fval["booleanValue"])
+    if "integerValue" in fval:
+        try:
+            return int(fval["integerValue"])
+        except Exception:
+            return 0
+    if "doubleValue" in fval:
+        try:
+            return float(fval["doubleValue"])
+        except Exception:
+            return 0.0
+    if "timestampValue" in fval:
+        return fval["timestampValue"]
+    if "nullValue" in fval:
+        return None
+    if "arrayValue" in fval:
+        vals = fval.get("arrayValue", {}).get("values", [])
+        return [_firestore_val_to_py(v) for v in vals]
+    if "mapValue" in fval:
+        flds = fval.get("mapValue", {}).get("fields", {})
+        return {k: _firestore_val_to_py(v) for k, v in flds.items()}
+    return None
+
+def firestore_upsert_doc(doc_path, data_dict, bearer_token=None):
+    """
+    Crea o actualiza parcialmente (merge) un documento en Firestore (audescai-tech).
+    Usa Firebase Admin SDK si tiene Service Account configurada; de lo contrario usa Firestore REST v1 con el Bearer token.
+    """
+    doc_path = doc_path.strip("/")
+    if _FIREBASE_ADMIN_HAS_CREDS and _FIREBASE_DB_CLIENT is not None:
+        sdk_data = {}
+        for k, v in data_dict.items():
+            sdk_data[k] = fb_firestore.SERVER_TIMESTAMP if v == "__SERVER_TIMESTAMP__" else v
+        _FIREBASE_DB_CLIENT.document(doc_path).set(sdk_data, merge=True)
+        return True
+
+    if not bearer_token:
+        raise RuntimeError("Se requiere Service Account en servidor o Bearer token válido para escribir en Firestore.")
+
+    url = f"https://firestore.googleapis.com/v1/projects/{FIREBASE_PROJECT_ID}/databases/(default)/documents/{doc_path}"
+    params = [("updateMask.fieldPaths", k) for k in data_dict.keys()]
+    body = {"fields": {k: _py_to_firestore_val(v) for k, v in data_dict.items()}}
+    headers = {"Authorization": f"Bearer {bearer_token}", "Content-Type": "application/json"}
+
+    with httpx.Client(trust_env=False, timeout=20.0) as client:
+        resp = client.patch(url, params=params, json=body, headers=headers)
+        if resp.status_code >= 400:
+            raise RuntimeError(f"Firestore REST error ({resp.status_code}) en {doc_path}: {resp.text[:300]}")
+    return True
+
+def firestore_get_doc(doc_path, bearer_token=None):
+    """Lee un documento de Firestore devolviendo dict Python o None si no existe."""
+    doc_path = doc_path.strip("/")
+    if _FIREBASE_ADMIN_HAS_CREDS and _FIREBASE_DB_CLIENT is not None:
+        snap = _FIREBASE_DB_CLIENT.document(doc_path).get()
+        return snap.to_dict() if snap.exists else None
+
+    url = f"https://firestore.googleapis.com/v1/projects/{FIREBASE_PROJECT_ID}/databases/(default)/documents/{doc_path}"
+    headers = {"Authorization": f"Bearer {bearer_token}"} if bearer_token else {}
+    with httpx.Client(trust_env=False, timeout=15.0) as client:
+        resp = client.get(url, headers=headers)
+        if resp.status_code == 404:
+            return None
+        if resp.status_code >= 400:
+            raise RuntimeError(f"Firestore GET error ({resp.status_code}) en {doc_path}: {resp.text[:250]}")
+        doc_json = resp.json()
+        fields = doc_json.get("fields", {})
+        return {k: _firestore_val_to_py(v) for k, v in fields.items()}
+
+def firestore_list_collection(collection_path, bearer_token=None):
+    """Lista los documentos de una colección o subcolección en Firestore."""
+    collection_path = collection_path.strip("/")
+    if _FIREBASE_ADMIN_HAS_CREDS and _FIREBASE_DB_CLIENT is not None:
+        snaps = _FIREBASE_DB_CLIENT.collection(collection_path).stream()
+        out = []
+        for s in snaps:
+            d = s.to_dict() or {}
+            d.setdefault("id", s.id)
+            out.append(d)
+        return out
+
+    url = f"https://firestore.googleapis.com/v1/projects/{FIREBASE_PROJECT_ID}/databases/(default)/documents/{collection_path}?pageSize=300"
+    headers = {"Authorization": f"Bearer {bearer_token}"} if bearer_token else {}
+    with httpx.Client(trust_env=False, timeout=20.0) as client:
+        resp = client.get(url, headers=headers)
+        if resp.status_code == 404:
+            return []
+        if resp.status_code >= 400:
+            raise RuntimeError(f"Firestore LIST error ({resp.status_code}) en {collection_path}: {resp.text[:250]}")
+        docs = resp.json().get("documents", [])
+        out = []
+        for d in docs:
+            doc_id = d.get("name", "").rsplit("/", 1)[-1]
+            parsed = {k: _firestore_val_to_py(v) for k, v in d.get("fields", {}).items()}
+            parsed.setdefault("id", doc_id)
+            out.append(parsed)
+        return out
+
+def _sanitizar_project_id(project_id):
+    clean = re.sub(r'[^a-zA-Z0-9_\-]', '', str(project_id or ''))
+    if not clean:
+        raise ValueError("project_id inválido.")
+    return clean
+
+def _ruta_meta_catalogo(project_id):
+    return os.path.join(CATALOGO_DIR, f"meta_{_sanitizar_project_id(project_id)}.json")
+
+def _leer_meta_catalogo(project_id):
+    p = _ruta_meta_catalogo(project_id)
+    if os.path.exists(p):
+        try:
+            with open(p, "r", encoding="utf-8") as f:
+                return json.load(f)
+        except Exception:
+            return {}
+    return {}
+
+def _guardar_meta_catalogo(project_id, data):
+    os.makedirs(CATALOGO_DIR, exist_ok=True)
+    p = _ruta_meta_catalogo(project_id)
+    with open(p, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+
+def optimizar_portada_a_webp(dest_webp_path, raw_bytes=None, image_str=None, fallback_video_path=None):
+    """
+    Convierte y optimiza una imagen de portada a formato WebP ligero (~100-200 KB, máx 1280px).
+    Si no se proporciona imagen, intenta extraer un fotograma nítido a mitad del video.
+    """
+    os.makedirs(os.path.dirname(dest_webp_path), exist_ok=True)
+    img_bytes = raw_bytes
+
+    if not img_bytes and image_str:
+        s = str(image_str).strip()
+        if s.startswith("data:image/") and "," in s:
+            try:
+                img_bytes = base64.b64decode(s.split(",", 1)[1])
+            except Exception:
+                img_bytes = None
+        elif s.startswith("http://") or s.startswith("https://"):
+            try:
+                with httpx.Client(trust_env=False, timeout=20.0, follow_redirects=True) as client:
+                    r = client.get(s)
+                    if r.status_code == 200 and len(r.content) > 500:
+                        img_bytes = r.content
+            except Exception as e_dl:
+                print(f"[Portada WebP] No se pudo descargar imagen remota: {e_dl}", flush=True)
+        elif os.path.exists(s):
+            with open(s, "rb") as f_in:
+                img_bytes = f_in.read()
+
+    if not img_bytes and fallback_video_path and os.path.exists(fallback_video_path):
+        temp_frame = os.path.join(TEMP_DIR, f"cover_frame_{uuid.uuid4().hex}.jpg")
+        try:
+            dur = 10.0
+            try:
+                with VideoFileClip(fallback_video_path) as vc:
+                    dur = float(vc.duration or 10.0)
+            except Exception:
+                pass
+            if extraer_frame_robusto(fallback_video_path, max(0.5, dur * 0.45), temp_frame, max_dim=1280):
+                with open(temp_frame, "rb") as f_fr:
+                    img_bytes = f_fr.read()
+        finally:
+            if os.path.exists(temp_frame):
+                try:
+                    os.remove(temp_frame)
+                except Exception:
+                    pass
+
+    if not img_bytes:
+        # Generar portada elegante oscura por defecto si no hubo imagen ni fotograma
+        im = Image.new("RGB", (1280, 720), color=(18, 19, 24))
+    else:
+        im = Image.open(io.BytesIO(img_bytes))
+        try:
+            im = ImageOps.exif_transpose(im)
+        except Exception:
+            pass
+        if im.mode not in ("RGB",):
+            im = im.convert("RGB")
+        im.thumbnail((1280, 1280), Image.Resampling.LANCZOS)
+
+    # Ajustar calidad WebP dinámicamente para apuntar a ~100-200 KB
+    best_buf = None
+    for q in (84, 76, 68, 58, 48):
+        buf = io.BytesIO()
+        im.save(buf, format="WEBP", quality=q, method=6)
+        best_buf = buf.getvalue()
+        if len(best_buf) <= 210 * 1024:
+            break
+
+    temp_webp = dest_webp_path + ".tmp.webp"
+    with open(temp_webp, "wb") as f_out:
+        f_out.write(best_buf)
+    os.replace(temp_webp, dest_webp_path)
+    return True
+
+def generar_mp3_ligero_catalogo(project_id, video_url, bloques, ad_volume, dest_mp3_path):
+    """
+    Genera el audio completo con audiodescripción (audio original de la película al 100% +
+    voces IA sincronizadas con ad_volume) y lo convierte exclusivamente a MP3 ligero de 96 kbps
+    usando FFmpeg (-vn -acodec libmp3lame -b:a 96k). Nunca guarda video en /app/catalogo.
+    """
+    safe_pid = _sanitizar_project_id(project_id)
+    os.makedirs(os.path.dirname(dest_mp3_path), exist_ok=True)
+    video_path = os.path.join(TEMP_DIR, f"{safe_pid}_original.mp4")
+
+    if not os.path.exists(video_path):
+        if not video_url:
+            raise RuntimeError("No se encontró video_url del proyecto para extraer y mezclar el audio.")
+        descargar_video(video_url, video_path)
+
+    temp_wav = os.path.join(TEMP_DIR, f"cat_mix_{safe_pid}_{uuid.uuid4().hex}.wav")
+    temp_mp3 = dest_mp3_path + ".tmp.mp3"
+    rutas_archivos_ad = []
+    pistas_ad = []
+    video_original = None
+
+    try:
+        ad_vol = max(0.0, min(2.0, float(ad_volume if ad_volume is not None else 1.0)))
+    except (TypeError, ValueError):
+        ad_vol = 1.0
+
+    try:
+        video_original = VideoFileClip(video_path)
+        audio_original = video_original.audio
+        duracion_total = float(video_original.duration or 0.0)
+
+        bloques_ordenados = sorted(bloques or [], key=lambda x: float(x.get("start", 0) or 0))
+        for i, bloque in enumerate(bloques_ordenados):
+            texto = str(bloque.get("text") or "").strip()
+            if not texto:
+                continue
+            inicio_clip = max(0.0, float(bloque.get("start", 0) or 0.0))
+            voz_id = str(bloque.get("voice") or "es-MX-JorgeNeural").strip()
+            rate = str(bloque.get("rate") or "+0%").strip()
+
+            path_audio = generar_audio_pro(texto, i, voz_id, proyecto_id=safe_pid, rate=rate)
+            if not path_audio or not os.path.exists(path_audio):
+                continue
+
+            rutas_archivos_ad.append(path_audio)
+            ad_clip = AudioFileClip(path_audio)
+            if ad_vol != 1.0:
+                ad_clip = ad_clip.volumex(ad_vol)
+            ad_clip = ad_clip.set_start(inicio_clip)
+            pistas_ad.append(ad_clip)
+
+        if duracion_total <= 0:
+            duracion_total = max([float(b.get("end", 0) or 0) for b in bloques_ordenados] + [10.0])
+
+        audio_tracks = []
+        if audio_original is not None:
+            audio_tracks.append(audio_original)
+        else:
+            def _silencio(t):
+                if isinstance(t, np.ndarray):
+                    return np.zeros((len(t), 2))
+                return np.zeros(2)
+            base_sil = AudioClip(_silencio, duration=duracion_total)
+            base_sil.fps = 44100
+            audio_tracks.append(base_sil)
+
+        audio_tracks.extend(pistas_ad)
+        audio_compuesto = CompositeAudioClip(audio_tracks)
+        audio_compuesto.duration = duracion_total
+        audio_compuesto.fps = 44100
+
+        # Exportar WAV temporal rápido para codificación limpia con FFmpeg libmp3lame a 96k
+        audio_compuesto.write_audiofile(temp_wav, fps=44100, codec="pcm_s16le", verbose=False, logger=None)
+
+        cmd_ffmpeg = [
+            "ffmpeg", "-y",
+            "-i", temp_wav,
+            "-vn",
+            "-acodec", "libmp3lame",
+            "-b:a", "96k",
+            "-ar", "44100",
+            temp_mp3
+        ]
+        res = subprocess.run(cmd_ffmpeg, capture_output=True, text=True, timeout=600)
+        if res.returncode != 0 or not os.path.exists(temp_mp3) or os.path.getsize(temp_mp3) < 500:
+            raise RuntimeError(f"FFmpeg falló al convertir a MP3 96k: {res.stderr[-300:]}")
+
+        os.replace(temp_mp3, dest_mp3_path)
+        return duracion_total
+    finally:
+        if video_original is not None:
+            try:
+                video_original.close()
+            except Exception:
+                pass
+        for clip in pistas_ad:
+            try:
+                clip.close()
+            except Exception:
+                pass
+        for p_tmp in [temp_wav, temp_mp3] + rutas_archivos_ad:
+            if p_tmp and os.path.exists(p_tmp):
+                try:
+                    os.remove(p_tmp)
+                except Exception:
+                    pass
+
+@app.route('/api/proyectos/<project_id>/solicitar-publicacion', methods=['POST', 'OPTIONS'])
+def api_solicitar_publicacion(project_id):
+    """
+    1. Endpoint de solicitud de publicación (usuario autenticado con email_verified == true).
+    Marca el proyecto con estado_publicacion='en_revision' y registra catalogo_peliculas/{project_id}
+    con publicada=false, estado='en_revision', uid_creador, titulo, sinopsis y genero.
+    """
+    if request.method == 'OPTIONS':
+        resp = Response()
+        resp.headers['Access-Control-Allow-Origin'] = '*'
+        resp.headers['Access-Control-Allow-Methods'] = 'POST, OPTIONS'
+        resp.headers['Access-Control-Allow-Headers'] = '*'
+        return resp
+
+    try:
+        safe_pid = _sanitizar_project_id(project_id)
+        auth_info = verificar_token_firebase_request()
+        uid = auth_info["uid"]
+        email = auth_info["email"]
+        is_super = (email == ADMIN_EMAIL)
+
+        if not auth_info["email_verified"] and not is_super:
+            return jsonify({
+                "status": "error",
+                "message": "Debes verificar tu correo electrónico antes de enviar un proyecto a revisión para publicar."
+            }), 403
+
+        # Soportar tanto multipart/form-data (con archivo 'portada') como application/json
+        if request.content_type and "multipart/form-data" in request.content_type.lower():
+            form = request.form
+            titulo = (form.get("titulo") or "").strip()
+            sinopsis = (form.get("sinopsis") or "").strip()
+            genero = (form.get("genero") or "Cortometraje").strip()
+            duracion = (form.get("duracion") or "").strip()
+            video_url = (form.get("video_url") or "").strip()
+            thumbnail_fallback = (form.get("thumbnail_url") or "").strip()
+            raw_ad_vol = form.get("ad_volume", "1.0")
+            raw_bloques = form.get("bloques_json") or form.get("bloques") or ""
+            bloques = json.loads(raw_bloques) if raw_bloques else []
+            portada_file = request.files.get("portada")
+            portada_bytes = portada_file.read() if (portada_file and portada_file.filename) else None
+            portada_str = None if portada_bytes else thumbnail_fallback
+        else:
+            body = request.json or {}
+            titulo = str(body.get("titulo") or "").strip()
+            sinopsis = str(body.get("sinopsis") or "").strip()
+            genero = str(body.get("genero") or "Cortometraje").strip()
+            duracion = str(body.get("duracion") or "").strip()
+            video_url = str(body.get("video_url") or "").strip()
+            raw_ad_vol = body.get("ad_volume", 1.0)
+            bloques = body.get("bloques") if isinstance(body.get("bloques"), list) else []
+            portada_bytes = None
+            portada_str = body.get("portada") or body.get("thumbnail_url") or ""
+
+        if not titulo or not sinopsis:
+            return jsonify({
+                "status": "error",
+                "message": "El título y la sinopsis son obligatorios para enviar a revisión."
+            }), 400
+
+        try:
+            ad_volume = max(0.0, min(2.0, float(raw_ad_vol)))
+        except (TypeError, ValueError):
+            ad_volume = 1.0
+
+        # Si faltan video_url o bloques (ej. enviado desde Dashboard), leerlos del proyecto del usuario en Firestore
+        proj_doc_path = f"usuarios/{uid}/proyectos/{safe_pid}"
+        existing_proj = firestore_get_doc(proj_doc_path, bearer_token=auth_info["raw_token"])
+        if not existing_proj:
+            return jsonify({"status": "error", "message": "Proyecto no encontrado en tu cuenta."}), 404
+
+        if not video_url:
+            video_url = str(existing_proj.get("video_url") or "").strip()
+        if not portada_bytes and not portada_str:
+            portada_str = str(existing_proj.get("thumbnailUrl") or "").strip()
+        if not bloques:
+            bloques = firestore_list_collection(f"{proj_doc_path}/bloques", bearer_token=auth_info["raw_token"])
+
+        # Guardar vista previa optimizada de la portada en /app/catalogo/{project_id}_preview.webp
+        preview_webp_name = f"{safe_pid}_preview.webp"
+        preview_webp_path = os.path.join(CATALOGO_DIR, preview_webp_name)
+        portada_preview_url = ""
+        local_video_candidate = os.path.join(TEMP_DIR, f"{safe_pid}_original.mp4")
+        try:
+            if portada_bytes or portada_str or os.path.exists(local_video_candidate):
+                optimizar_portada_a_webp(
+                    preview_webp_path,
+                    raw_bytes=portada_bytes,
+                    image_str=portada_str,
+                    fallback_video_path=local_video_candidate if os.path.exists(local_video_candidate) else None
+                )
+                portada_preview_url = f"{PUBLIC_API_URL}/api/catalogo/media/{preview_webp_name}?t={int(time.time())}"
+        except Exception as e_cov:
+            print(f"[Solicitar Publicación Warning] No se pudo pre-generar portada preview: {e_cov}", flush=True)
+
+        # Invalidar cualquier preview de audio anterior si el usuario reenvió cambios
+        old_prev_mp3 = os.path.join(CATALOGO_DIR, f"{safe_pid}_preview.mp3")
+        if os.path.exists(old_prev_mp3):
+            try:
+                os.remove(old_prev_mp3)
+            except Exception:
+                pass
+
+        # Guardar snapshot técnico en /app/catalogo/meta_{project_id}.json para el momento de aprobación
+        meta_snapshot = {
+            "proyecto_id": safe_pid,
+            "uid_creador": uid,
+            "email_creador": email,
+            "titulo": titulo,
+            "sinopsis": sinopsis,
+            "genero": genero,
+            "duracion": duracion,
+            "video_url": video_url,
+            "ad_volume": ad_volume,
+            "bloques": bloques,
+            "portada_preview_path": preview_webp_path if os.path.exists(preview_webp_path) else "",
+            "portada_fallback_str": portada_str if (portada_str and not portada_str.startswith("data:")) else "",
+            "estado": "en_revision",
+            "submitted_at": int(time.time())
+        }
+        _guardar_meta_catalogo(safe_pid, meta_snapshot)
+
+        # 1. Marcar el proyecto del usuario con estado_publicacion: "en_revision"
+        firestore_upsert_doc(
+            proj_doc_path,
+            {
+                "estado_publicacion": "en_revision",
+                "titulo_publicacion": titulo,
+                "sinopsis_publicacion": sinopsis,
+                "genero_publicacion": genero,
+                "duracion_publicacion": str(duracion),
+                "fecha_solicitud_publicacion": "__SERVER_TIMESTAMP__"
+            },
+            bearer_token=auth_info["raw_token"]
+        )
+
+        # 2. Crear/actualizar documento en catalogo_peliculas/{project_id}
+        catalogo_doc = {
+            "proyecto_id": safe_pid,
+            "publicada": False,
+            "estado": "en_revision",
+            "uid_creador": uid,
+            "email_creador": email,
+            "titulo": titulo,
+            "sinopsis": sinopsis,
+            "genero": genero,
+            "duracion": str(duracion),
+            "bloques_count": len([b for b in (bloques or []) if str(b.get("text") or "").strip()]),
+            "ad_volume": ad_volume,
+            "video_source_url": video_url,
+            "portada_preview_url": portada_preview_url,
+            "fecha_solicitud": "__SERVER_TIMESTAMP__",
+            "updatedAt": "__SERVER_TIMESTAMP__"
+        }
+        firestore_upsert_doc(
+            f"catalogo_peliculas/{safe_pid}",
+            catalogo_doc,
+            bearer_token=auth_info["raw_token"]
+        )
+
+        return jsonify({
+            "status": "success",
+            "message": "Proyecto enviado a revisión para publicar con éxito.",
+            "proyecto_id": safe_pid,
+            "estado_publicacion": "en_revision",
+            "portada_preview_url": portada_preview_url
+        }), 200
+
+    except PermissionError as pe:
+        return jsonify({"status": "error", "message": str(pe)}), 401
+    except Exception as e:
+        traceback.print_exc()
+        return jsonify({"status": "error", "message": f"Error al solicitar publicación: {str(e)}"}), 500
+
+
+def _resolver_insumos_proyecto_catalogo(safe_pid, admin_token):
+    """Recupera metadatos, video_url, bloques y portada de una solicitud desde /app/catalogo o Firestore."""
+    meta = _leer_meta_catalogo(safe_pid)
+    cat_doc = firestore_get_doc(f"catalogo_peliculas/{safe_pid}", bearer_token=admin_token) or {}
+
+    uid_creador = meta.get("uid_creador") or cat_doc.get("uid_creador") or ""
+    email_creador = meta.get("email_creador") or cat_doc.get("email_creador") or ""
+    titulo = meta.get("titulo") or cat_doc.get("titulo") or "Sin título"
+    sinopsis = meta.get("sinopsis") or cat_doc.get("sinopsis") or ""
+    genero = meta.get("genero") or cat_doc.get("genero") or "Cortometraje"
+    duracion = meta.get("duracion") or cat_doc.get("duracion") or ""
+    video_url = meta.get("video_url") or cat_doc.get("video_source_url") or ""
+    ad_volume = meta.get("ad_volume", cat_doc.get("ad_volume", 1.0))
+    bloques = meta.get("bloques") or []
+    portada_fallback = meta.get("portada_fallback_str") or ""
+
+    if uid_creador and (not video_url or not bloques):
+        proj_path = f"usuarios/{uid_creador}/proyectos/{safe_pid}"
+        proj_doc = firestore_get_doc(proj_path, bearer_token=admin_token) or {}
+        if not video_url:
+            video_url = str(proj_doc.get("video_url") or "").strip()
+        if not portada_fallback:
+            portada_fallback = str(proj_doc.get("thumbnailUrl") or "").strip()
+        if not bloques:
+            bloques = firestore_list_collection(f"{proj_path}/bloques", bearer_token=admin_token)
+
+    return {
+        "uid_creador": uid_creador,
+        "email_creador": email_creador,
+        "titulo": titulo,
+        "sinopsis": sinopsis,
+        "genero": genero,
+        "duracion": duracion,
+        "video_url": video_url,
+        "ad_volume": ad_volume,
+        "bloques": bloques,
+        "portada_fallback": portada_fallback
+    }
+
+
+@app.route('/api/admin/catalogo/<project_id>/generar-preview', methods=['POST', 'OPTIONS'])
+def api_admin_generar_preview_catalogo(project_id):
+    """Genera (o reutiliza) un MP3 96k de vista previa para que el Superadmin escuche la mezcla antes de aprobar."""
+    if request.method == 'OPTIONS':
+        resp = Response()
+        resp.headers['Access-Control-Allow-Origin'] = '*'
+        resp.headers['Access-Control-Allow-Methods'] = 'POST, OPTIONS'
+        resp.headers['Access-Control-Allow-Headers'] = '*'
+        return resp
+
+    try:
+        auth_info = verificar_token_firebase_request()
+        if auth_info["email"] != ADMIN_EMAIL:
+            return jsonify({"status": "error", "message": "Acceso exclusivo para el Superadministrador."}), 403
+
+        safe_pid = _sanitizar_project_id(project_id)
+        preview_mp3_name = f"{safe_pid}_preview.mp3"
+        preview_mp3_path = os.path.join(CATALOGO_DIR, preview_mp3_name)
+
+        if not os.path.exists(preview_mp3_path) or os.path.getsize(preview_mp3_path) < 500:
+            insumos = _resolver_insumos_proyecto_catalogo(safe_pid, auth_info["raw_token"])
+            generar_mp3_ligero_catalogo(
+                safe_pid,
+                insumos["video_url"],
+                insumos["bloques"],
+                insumos["ad_volume"],
+                preview_mp3_path
+            )
+
+        return jsonify({
+            "status": "success",
+            "preview_audio_url": f"{PUBLIC_API_URL}/api/catalogo/media/{preview_mp3_name}?t={int(time.time())}"
+        }), 200
+    except PermissionError as pe:
+        return jsonify({"status": "error", "message": str(pe)}), 401
+    except Exception as e:
+        traceback.print_exc()
+        return jsonify({"status": "error", "message": f"Error al generar vista previa: {str(e)}"}), 500
+
+
+@app.route('/api/admin/catalogo/<project_id>/aprobar', methods=['POST', 'OPTIONS'])
+def api_admin_aprobar_catalogo(project_id):
+    """
+    2. Endpoint de aprobación (exclusivo Superadmin editor.online.latam@gmail.com).
+    Extrae y convierte únicamente el audio final con audiodescripción a MP3 ligero (96k) y
+    optimiza la portada a WebP (~100-200 KB) en /app/catalogo/{project_id}.mp3 y .webp,
+    actualizando catalogo_peliculas/{project_id} con publicada=true y estado='publicada'.
+    """
+    if request.method == 'OPTIONS':
+        resp = Response()
+        resp.headers['Access-Control-Allow-Origin'] = '*'
+        resp.headers['Access-Control-Allow-Methods'] = 'POST, OPTIONS'
+        resp.headers['Access-Control-Allow-Headers'] = '*'
+        return resp
+
+    try:
+        auth_info = verificar_token_firebase_request()
+        if auth_info["email"] != ADMIN_EMAIL:
+            return jsonify({
+                "status": "error",
+                "message": f"Acceso denegado: solo el Superadministrador ({ADMIN_EMAIL}) puede aprobar publicaciones."
+            }), 403
+
+        safe_pid = _sanitizar_project_id(project_id)
+        insumos = _resolver_insumos_proyecto_catalogo(safe_pid, auth_info["raw_token"])
+
+        # Permitir que el Superadmin ajuste opcionalmente título/sinopsis/género al aprobar
+        body = request.json if request.is_json else {}
+        body = body or {}
+        titulo = str(body.get("titulo") or insumos["titulo"]).strip()
+        sinopsis = str(body.get("sinopsis") or insumos["sinopsis"]).strip()
+        genero = str(body.get("genero") or insumos["genero"]).strip()
+        duracion = str(body.get("duracion") or insumos["duracion"]).strip()
+
+        os.makedirs(CATALOGO_DIR, exist_ok=True)
+        final_mp3_path = os.path.join(CATALOGO_DIR, f"{safe_pid}.mp3")
+        final_webp_path = os.path.join(CATALOGO_DIR, f"{safe_pid}.webp")
+        preview_mp3_path = os.path.join(CATALOGO_DIR, f"{safe_pid}_preview.mp3")
+        preview_webp_path = os.path.join(CATALOGO_DIR, f"{safe_pid}_preview.webp")
+
+        # 1. Generar /app/catalogo/{project_id}.mp3 (FFmpeg -vn -acodec libmp3lame -b:a 96k)
+        duracion_seg_real = 0.0
+        if os.path.exists(preview_mp3_path) and os.path.getsize(preview_mp3_path) > 500:
+            os.replace(preview_mp3_path, final_mp3_path)
+        else:
+            duracion_seg_real = generar_mp3_ligero_catalogo(
+                safe_pid,
+                insumos["video_url"],
+                insumos["bloques"],
+                insumos["ad_volume"],
+                final_mp3_path
+            )
+
+        if not duracion and duracion_seg_real > 0:
+            mins = int(duracion_seg_real // 60)
+            secs = int(duracion_seg_real % 60)
+            duracion = f"{mins:02d}:{secs:02d}"
+
+        # 2. Generar /app/catalogo/{project_id}.webp (~100-200 KB)
+        local_video_path = os.path.join(TEMP_DIR, f"{safe_pid}_original.mp4")
+        if os.path.exists(preview_webp_path) and os.path.getsize(preview_webp_path) > 300:
+            optimizar_portada_a_webp(final_webp_path, image_str=preview_webp_path)
+            try:
+                os.remove(preview_webp_path)
+            except Exception:
+                pass
+        else:
+            optimizar_portada_a_webp(
+                final_webp_path,
+                image_str=insumos["portada_fallback"],
+                fallback_video_path=local_video_path if os.path.exists(local_video_path) else None
+            )
+
+        audio_url = f"{PUBLIC_API_URL}/api/catalogo/media/{safe_pid}.mp3"
+        portada_url = f"{PUBLIC_API_URL}/api/catalogo/media/{safe_pid}.webp"
+
+        # 3. Actualizar catalogo_peliculas/{project_id} en Firestore
+        update_catalogo = {
+            "proyecto_id": safe_pid,
+            "publicada": True,
+            "estado": "publicada",
+            "uid_creador": insumos["uid_creador"],
+            "email_creador": insumos["email_creador"],
+            "titulo": titulo,
+            "sinopsis": sinopsis,
+            "genero": genero,
+            "duracion": duracion,
+            "audio_url": audio_url,
+            "portada_url": portada_url,
+            "mp3_size_bytes": os.path.getsize(final_mp3_path),
+            "webp_size_bytes": os.path.getsize(final_webp_path),
+            "fecha_publicacion": "__SERVER_TIMESTAMP__",
+            "updatedAt": "__SERVER_TIMESTAMP__"
+        }
+        firestore_upsert_doc(
+            f"catalogo_peliculas/{safe_pid}",
+            update_catalogo,
+            bearer_token=auth_info["raw_token"]
+        )
+
+        # 4. Actualizar estado_publicacion en el proyecto original del creador
+        if insumos["uid_creador"]:
+            try:
+                firestore_upsert_doc(
+                    f"usuarios/{insumos['uid_creador']}/proyectos/{safe_pid}",
+                    {
+                        "estado_publicacion": "publicada",
+                        "audio_catalogo_url": audio_url,
+                        "portada_catalogo_url": portada_url,
+                        "fecha_publicacion": "__SERVER_TIMESTAMP__"
+                    },
+                    bearer_token=auth_info["raw_token"]
+                )
+            except Exception as e_up_user:
+                print(f"[Aprobar Catálogo Warning] No se pudo actualizar proyecto del creador: {e_up_user}", flush=True)
+
+        # Actualizar meta local sin conservar archivos pesados
+        meta = _leer_meta_catalogo(safe_pid)
+        meta["estado"] = "publicada"
+        meta["audio_url"] = audio_url
+        meta["portada_url"] = portada_url
+        meta["published_at"] = int(time.time())
+        _guardar_meta_catalogo(safe_pid, meta)
+
+        return jsonify({
+            "status": "success",
+            "message": f"'{titulo}' aprobada y publicada exitosamente en el catálogo (MP3 96k + WebP).",
+            "proyecto_id": safe_pid,
+            "audio_url": audio_url,
+            "portada_url": portada_url,
+            "mp3_size_kb": round(os.path.getsize(final_mp3_path) / 1024.0, 1),
+            "webp_size_kb": round(os.path.getsize(final_webp_path) / 1024.0, 1)
+        }), 200
+
+    except PermissionError as pe:
+        return jsonify({"status": "error", "message": str(pe)}), 401
+    except Exception as e:
+        traceback.print_exc()
+        return jsonify({"status": "error", "message": f"Error al aprobar y publicar: {str(e)}"}), 500
+
+
+@app.route('/api/admin/catalogo/<project_id>/rechazar', methods=['POST', 'OPTIONS'])
+def api_admin_rechazar_catalogo(project_id):
+    """Permite al Superadmin rechazar una solicitud en la Cola de publicación."""
+    if request.method == 'OPTIONS':
+        resp = Response()
+        resp.headers['Access-Control-Allow-Origin'] = '*'
+        resp.headers['Access-Control-Allow-Methods'] = 'POST, OPTIONS'
+        resp.headers['Access-Control-Allow-Headers'] = '*'
+        return resp
+
+    try:
+        auth_info = verificar_token_firebase_request()
+        if auth_info["email"] != ADMIN_EMAIL:
+            return jsonify({"status": "error", "message": "Acceso exclusivo para el Superadministrador."}), 403
+
+        safe_pid = _sanitizar_project_id(project_id)
+        body = (request.json if request.is_json else {}) or {}
+        motivo = str(body.get("motivo") or "No cumple los criterios de publicación.").strip()
+        insumos = _resolver_insumos_proyecto_catalogo(safe_pid, auth_info["raw_token"])
+
+        for suffix in ("_preview.mp3", "_preview.webp"):
+            p_prev = os.path.join(CATALOGO_DIR, f"{safe_pid}{suffix}")
+            if os.path.exists(p_prev):
+                try:
+                    os.remove(p_prev)
+                except Exception:
+                    pass
+
+        firestore_upsert_doc(
+            f"catalogo_peliculas/{safe_pid}",
+            {
+                "publicada": False,
+                "estado": "rechazada",
+                "motivo_rechazo": motivo,
+                "fecha_revision": "__SERVER_TIMESTAMP__",
+                "updatedAt": "__SERVER_TIMESTAMP__"
+            },
+            bearer_token=auth_info["raw_token"]
+        )
+
+        if insumos["uid_creador"]:
+            try:
+                firestore_upsert_doc(
+                    f"usuarios/{insumos['uid_creador']}/proyectos/{safe_pid}",
+                    {
+                        "estado_publicacion": "rechazada",
+                        "motivo_rechazo": motivo
+                    },
+                    bearer_token=auth_info["raw_token"]
+                )
+            except Exception:
+                pass
+
+        meta = _leer_meta_catalogo(safe_pid)
+        if meta:
+            meta["estado"] = "rechazada"
+            meta["motivo_rechazo"] = motivo
+            _guardar_meta_catalogo(safe_pid, meta)
+
+        return jsonify({
+            "status": "success",
+            "message": "Solicitud rechazada.",
+            "proyecto_id": safe_pid
+        }), 200
+
+    except PermissionError as pe:
+        return jsonify({"status": "error", "message": str(pe)}), 401
+    except Exception as e:
+        traceback.print_exc()
+        return jsonify({"status": "error", "message": f"Error al rechazar solicitud: {str(e)}"}), 500
+
+
+@app.route('/api/catalogo/media/<path:filename>', methods=['GET', 'HEAD', 'OPTIONS'])
+def serve_catalogo_media(filename):
+    """
+    3. Endpoint ligero para servir audios MP3 y portadas WebP desde /app/catalogo
+    con soporte nativo de HTTP 206 Partial Content (Byte-Range requests).
+    """
+    if request.method == 'OPTIONS':
+        resp = Response()
+        resp.headers['Access-Control-Allow-Origin'] = '*'
+        resp.headers['Access-Control-Allow-Methods'] = 'GET, HEAD, OPTIONS'
+        resp.headers['Access-Control-Allow-Headers'] = '*'
+        return resp
+
+    safe_name = os.path.basename(filename)
+    _, ext = os.path.splitext(safe_name.lower())
+    if ext not in ('.mp3', '.webp'):
+        return jsonify({"status": "error", "message": "Tipo de medio no permitido."}), 403
+
+    full_path = os.path.join(CATALOGO_DIR, safe_name)
+    if not os.path.exists(full_path):
+        return jsonify({"status": "error", "message": "Archivo no encontrado en el catálogo."}), 404
+
+    resp = send_from_directory(CATALOGO_DIR, safe_name, conditional=True)
+    resp.headers['Access-Control-Allow-Origin'] = '*'
+    resp.headers['Access-Control-Expose-Headers'] = 'Content-Range, Content-Length, Accept-Ranges'
+    resp.headers['Accept-Ranges'] = 'bytes'
+    if '_preview.' not in safe_name:
+        resp.headers['Cache-Control'] = 'public, max-age=86400'
+    else:
+        resp.headers['Cache-Control'] = 'no-cache'
     return resp
 
 if __name__ == '__main__':

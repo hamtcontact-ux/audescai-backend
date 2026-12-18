@@ -16,6 +16,7 @@ services:
       - ./CARPETA_VIDEO:/app/CARPETA_VIDEO
       - ./RESULTADOS_AD:/app/RESULTADOS_AD
       - ./TEMP_PROCESAMIENTO:/app/TEMP_PROCESAMIENTO
+      - /data/catalogo_cineparaciegos:/app/catalogo
     depends_on:
       - valkey
     restart: always
@@ -34,6 +35,7 @@ services:
       - ./CARPETA_VIDEO:/app/CARPETA_VIDEO
       - ./RESULTADOS_AD:/app/RESULTADOS_AD
       - ./TEMP_PROCESAMIENTO:/app/TEMP_PROCESAMIENTO
+      - /data/catalogo_cineparaciegos:/app/catalogo
     depends_on:
       - valkey
     restart: always

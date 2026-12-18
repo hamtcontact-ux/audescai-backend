@@ -149,7 +149,12 @@
                     <span class="material-symbols-outlined text-accent text-[18px]">verified_user</span>
                     <span id="current-admin-email" class="text-xs font-mono text-zinc-300">editor.online.latam@gmail.com</span>
                 </div>
-                <a href="#config-section" class="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-surface-container-high hover:bg-surface-container-highest text-accent hover:text-white text-xs font-semibold border border-accent/20 transition-all">
+                <button type="button" id="nav-open-queue-btn" class="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-primary/15 hover:bg-primary/25 text-primary hover:text-white text-xs font-semibold border border-primary/30 transition-all">
+                    <span class="material-symbols-outlined text-[16px]">fact_check</span>
+                    <span>Cola de publicación</span>
+                    <span id="nav-queue-count-badge" class="hidden px-1.5 py-0.5 text-[10px] font-extrabold rounded-full bg-primary text-white">0</span>
+                </button>
+                <a href="#config-section" id="nav-config-ia-link" class="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-surface-container-high hover:bg-surface-container-highest text-accent hover:text-white text-xs font-semibold border border-accent/20 transition-all">
                     <span class="material-symbols-outlined text-[16px]">tune</span>
                     <span>Configuración IA</span>
                 </a>
@@ -165,7 +170,63 @@
         </header>
 
         <!-- CONTENT AREA -->
-        <main class="flex-1 max-w-7xl w-full mx-auto p-6 md:p-8 space-y-8">
+        <main class="flex-1 max-w-7xl w-full mx-auto p-6 md:p-8 space-y-6">
+
+            <!-- BARRA DE PESTAÑAS DEL PANEL SUPERADMIN -->
+            <div role="tablist" aria-label="Secciones del panel de administración"
+                class="flex flex-wrap items-center gap-2 p-1.5 rounded-2xl bg-surface-container/80 border border-white/10 w-fit">
+                <button type="button" role="tab" aria-selected="true" aria-controls="admin-view-general" id="admin-tab-general"
+                    class="px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 bg-primary text-white shadow-md">
+                    <span class="material-symbols-outlined text-[17px]">dashboard</span>
+                    <span>Usuarios, Cuotas e IA</span>
+                </button>
+                <button type="button" role="tab" aria-selected="false" aria-controls="admin-view-catalogo" id="admin-tab-catalogo"
+                    class="px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 text-zinc-400 hover:text-white hover:bg-white/5">
+                    <span class="material-symbols-outlined text-[17px]">library_music</span>
+                    <span>Cola de publicación</span>
+                    <span id="tab-queue-count-badge" class="px-2 py-0.5 text-[10px] font-extrabold rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30">0</span>
+                </button>
+            </div>
+
+            <!-- VISTA 2: COLA DE PUBLICACIÓN DEL CATÁLOGO (MP3 LIGERO + PORTADA WEBP) -->
+            <div id="admin-view-catalogo" role="tabpanel" aria-labelledby="admin-tab-catalogo" class="hidden space-y-8">
+                <section class="glass-panel rounded-2xl p-6 border border-white/10 space-y-5">
+                    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-white/10">
+                        <div>
+                            <div class="flex items-center gap-2">
+                                <span class="material-symbols-outlined text-primary text-[22px]">fact_check</span>
+                                <h2 class="text-lg font-bold text-white">Cola de publicación (Solicitudes en revisión)</h2>
+                            </div>
+                            <p class="text-xs text-muted-foreground mt-1">
+                                Al aprobar, el servidor extrae únicamente el audio con audiodescripción en <strong>MP3 ligero (96 kbps)</strong> y la portada en <strong>WebP (~100–200 KB)</strong> dentro de <code>/app/catalogo</code>.
+                            </p>
+                        </div>
+                        <span id="queue-pending-summary" class="px-3 py-1.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs font-bold shrink-0">
+                            0 pendientes
+                        </span>
+                    </div>
+
+                    <div id="catalogo-pending-list" class="space-y-4">
+                        <div class="p-8 text-center text-xs text-zinc-400">Cargando solicitudes en revisión...</div>
+                    </div>
+                </section>
+
+                <section class="glass-panel rounded-2xl p-6 border border-white/10 space-y-4">
+                    <div class="flex items-center justify-between pb-3 border-b border-white/10">
+                        <div class="flex items-center gap-2">
+                            <span class="material-symbols-outlined text-emerald-400 text-[20px]">verified</span>
+                            <h3 class="text-base font-bold text-white">Catálogo publicado (`catalogo_peliculas`)</h3>
+                        </div>
+                        <span id="catalogo-published-count" class="text-xs font-mono text-emerald-400 font-semibold">0 publicadas</span>
+                    </div>
+                    <div id="catalogo-published-list" class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <div class="col-span-full p-6 text-center text-xs text-zinc-500">Aún no hay obras publicadas.</div>
+                    </div>
+                </section>
+            </div>
+
+            <!-- VISTA 1: PANEL GENERAL (STATS, RENTABILIDAD, IA, USUARIOS) -->
+            <div id="admin-view-general" role="tabpanel" aria-labelledby="admin-tab-general" class="space-y-8">
 
             <!-- STATS OVERVIEW CARDS -->
             <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -617,6 +678,7 @@
                     </span>
                 </div>
             </section>
+            </div>
         </main>
     </div>
 
@@ -952,6 +1014,7 @@
             migrateLegacyApiKeys();
             loadUsersRealtime();
             loadPlatformConfig();
+            loadCatalogoQueueRealtime();
         });
 
         // Botón Iniciar Sesión con Google directo en admin
@@ -2043,6 +2106,287 @@
 
         // Cargar pool inicial
         loadFreeKeysPool();
+
+        // ==============================================================================
+        // COLA DE PUBLICACIÓN DEL CATÁLOGO (APROBAR MP3 96K + WEBP / RECHAZAR / PREVIEW)
+        // ==============================================================================
+        const adminTabGeneral = document.getElementById('admin-tab-general');
+        const adminTabCatalogo = document.getElementById('admin-tab-catalogo');
+        const adminViewGeneral = document.getElementById('admin-view-general');
+        const adminViewCatalogo = document.getElementById('admin-view-catalogo');
+        const navOpenQueueBtn = document.getElementById('nav-open-queue-btn');
+        const navConfigIaLink = document.getElementById('nav-config-ia-link');
+
+        function switchAdminTab(tabName) {
+            const isCatalogo = (tabName === 'catalogo');
+            if (adminViewCatalogo) adminViewCatalogo.classList.toggle('hidden', !isCatalogo);
+            if (adminViewGeneral) adminViewGeneral.classList.toggle('hidden', isCatalogo);
+
+            if (adminTabCatalogo && adminTabGeneral) {
+                adminTabCatalogo.setAttribute('aria-selected', isCatalogo ? 'true' : 'false');
+                adminTabGeneral.setAttribute('aria-selected', isCatalogo ? 'false' : 'true');
+
+                adminTabCatalogo.className = isCatalogo
+                    ? 'px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 bg-primary text-white shadow-md'
+                    : 'px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 text-zinc-400 hover:text-white hover:bg-white/5';
+
+                adminTabGeneral.className = !isCatalogo
+                    ? 'px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 bg-primary text-white shadow-md'
+                    : 'px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 text-zinc-400 hover:text-white hover:bg-white/5';
+            }
+        }
+
+        adminTabGeneral?.addEventListener('click', () => switchAdminTab('general'));
+        adminTabCatalogo?.addEventListener('click', () => switchAdminTab('catalogo'));
+        navOpenQueueBtn?.addEventListener('click', () => {
+            switchAdminTab('catalogo');
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+        });
+        navConfigIaLink?.addEventListener('click', () => switchAdminTab('general'));
+
+        function escapeHtmlSafe(str) {
+            return String(str || '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
+
+        function loadCatalogoQueueRealtime() {
+            const pendingListEl = document.getElementById('catalogo-pending-list');
+            const publishedListEl = document.getElementById('catalogo-published-list');
+            const tabBadge = document.getElementById('tab-queue-count-badge');
+            const navBadge = document.getElementById('nav-queue-count-badge');
+            const pendingSummary = document.getElementById('queue-pending-summary');
+            const publishedCountEl = document.getElementById('catalogo-published-count');
+
+            db.collection('catalogo_peliculas').onSnapshot((snapshot) => {
+                const pendingItems = [];
+                const publishedItems = [];
+
+                snapshot.forEach(doc => {
+                    const d = doc.data() || {};
+                    const item = { id: doc.id, ...d };
+                    if (d.estado === 'en_revision') {
+                        pendingItems.push(item);
+                    } else if (d.estado === 'publicada' || d.publicada === true) {
+                        publishedItems.push(item);
+                    }
+                });
+
+                const count = pendingItems.length;
+                if (tabBadge) tabBadge.textContent = String(count);
+                if (navBadge) {
+                    navBadge.textContent = String(count);
+                    navBadge.classList.toggle('hidden', count === 0);
+                }
+                if (pendingSummary) {
+                    pendingSummary.textContent = `${count} ${count === 1 ? 'solicitud pendiente' : 'solicitudes pendientes'}`;
+                }
+                if (publishedCountEl) {
+                    publishedCountEl.textContent = `${publishedItems.length} ${publishedItems.length === 1 ? 'publicada' : 'publicadas'}`;
+                }
+
+                if (pendingListEl) {
+                    if (pendingItems.length === 0) {
+                        pendingListEl.innerHTML = `
+                            <div class="p-10 rounded-2xl bg-surface-container-high/40 border border-white/5 text-center space-y-2">
+                                <span class="material-symbols-outlined text-3xl text-zinc-500">inbox</span>
+                                <p class="text-sm font-bold text-white">No hay solicitudes pendientes en la cola</p>
+                                <p class="text-xs text-zinc-400">Cuando un usuario pulse "Enviar a revisar para publicar", aparecerá aquí en tiempo real.</p>
+                            </div>
+                        `;
+                    } else {
+                        pendingListEl.innerHTML = pendingItems.map(item => {
+                            const pid = escapeHtmlSafe(item.proyecto_id || item.id);
+                            const titulo = escapeHtmlSafe(item.titulo || 'Sin título');
+                            const genero = escapeHtmlSafe(item.genero || 'Cortometraje');
+                            const duracion = escapeHtmlSafe(item.duracion || '--:--');
+                            const sinopsis = escapeHtmlSafe(item.sinopsis || '');
+                            const email = escapeHtmlSafe(item.email_creador || item.uid_creador || 'Creador');
+                            const cover = item.portada_preview_url || item.portada_url || '';
+                            const bloquesCnt = Number(item.bloques_count || 0);
+
+                            return `
+                                <article class="p-5 rounded-2xl bg-surface-container-high/60 border border-white/10 flex flex-col lg:flex-row gap-5 items-start" data-project-card="${pid}">
+                                    <div class="w-full sm:w-44 aspect-video lg:aspect-[16/10] rounded-xl bg-black/60 border border-white/10 overflow-hidden shrink-0 flex items-center justify-center">
+                                        ${cover
+                                            ? `<img src="${escapeHtmlSafe(cover)}" alt="Portada de ${titulo}" class="w-full h-full object-cover" />`
+                                            : `<span class="material-symbols-outlined text-3xl text-zinc-600">movie</span>`
+                                        }
+                                    </div>
+                                    <div class="flex-1 min-w-0 space-y-3 w-full">
+                                        <div class="flex flex-wrap items-center justify-between gap-2">
+                                            <div>
+                                                <h3 class="text-base font-bold text-white">${titulo}</h3>
+                                                <p class="text-[11px] text-zinc-400 font-mono">Creador: ${email} · ID: ${pid}</p>
+                                            </div>
+                                            <div class="flex flex-wrap items-center gap-1.5">
+                                                <span class="px-2.5 py-1 rounded-full text-[11px] font-bold bg-primary/15 text-primary border border-primary/30">${genero}</span>
+                                                <span class="px-2.5 py-1 rounded-full text-[11px] font-mono bg-white/5 text-zinc-300 border border-white/10">${duracion}</span>
+                                                ${bloquesCnt ? `<span class="px-2.5 py-1 rounded-full text-[11px] bg-accent/10 text-accent border border-accent/25">${bloquesCnt} pistas AD</span>` : ''}
+                                            </div>
+                                        </div>
+
+                                        <p class="text-xs text-zinc-300 leading-relaxed bg-black/25 p-3 rounded-xl border border-white/5">${sinopsis}</p>
+
+                                        <!-- Contenedor de Vista Previa de Audio -->
+                                        <div class="space-y-2">
+                                            <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
+                                                <button type="button" onclick="window.previewCatalogoAudio('${pid}', this)"
+                                                    class="px-3.5 py-2 rounded-xl bg-surface-container hover:bg-white/10 border border-white/15 text-zinc-200 text-xs font-semibold flex items-center gap-1.5 transition-all">
+                                                    <span class="material-symbols-outlined text-[17px] text-accent">headphones</span>
+                                                    <span>Escuchar vista previa</span>
+                                                </button>
+
+                                                <div class="flex flex-wrap items-center gap-2">
+                                                    <button type="button" onclick="window.rechazarCatalogoItem('${pid}', this)"
+                                                        class="px-4 py-2 rounded-xl bg-red-950/50 hover:bg-red-900/60 border border-red-800/40 text-red-300 text-xs font-bold flex items-center gap-1.5 transition-all">
+                                                        <span class="material-symbols-outlined text-[16px]">close</span>
+                                                        <span>Rechazar</span>
+                                                    </button>
+                                                    <button type="button" onclick="window.aprobarCatalogoItem('${pid}', this)"
+                                                        class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1.5 shadow-lg shadow-emerald-600/20 transition-all">
+                                                        <span class="material-symbols-outlined text-[17px]">check_circle</span>
+                                                        <span>Aprobar y Publicar (MP3 + Portada)</span>
+                                                    </button>
+                                                </div>
+                                            </div>
+                                            <div id="preview-player-box-${pid}" class="hidden pt-2">
+                                                <audio id="preview-audio-${pid}" controls class="w-full h-10 rounded-lg"></audio>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </article>
+                            `;
+                        }).join('');
+                    }
+                }
+
+                if (publishedListEl) {
+                    if (publishedItems.length === 0) {
+                        publishedListEl.innerHTML = `<div class="col-span-full p-6 text-center text-xs text-zinc-500">Aún no hay obras publicadas en el catálogo.</div>`;
+                    } else {
+                        publishedListEl.innerHTML = publishedItems.map(item => {
+                            const titulo = escapeHtmlSafe(item.titulo || 'Sin título');
+                            const genero = escapeHtmlSafe(item.genero || 'Cortometraje');
+                            const duracion = escapeHtmlSafe(item.duracion || '');
+                            const audioUrl = escapeHtmlSafe(item.audio_url || '');
+                            const portadaUrl = escapeHtmlSafe(item.portada_url || '');
+                            return `
+                                <div class="p-4 rounded-xl bg-surface-container-high/50 border border-white/10 flex flex-col gap-3">
+                                    <div class="flex items-center gap-3">
+                                        <div class="w-20 h-14 rounded-lg bg-black/50 border border-white/10 overflow-hidden shrink-0 flex items-center justify-center">
+                                            ${portadaUrl ? `<img src="${portadaUrl}" alt="${titulo}" class="w-full h-full object-cover" loading="lazy" />` : `<span class="material-symbols-outlined text-zinc-600">image</span>`}
+                                        </div>
+                                        <div class="min-w-0 flex-1">
+                                            <h4 class="text-sm font-bold text-white truncate">${titulo}</h4>
+                                            <p class="text-[11px] text-zinc-400">${genero} ${duracion ? '· ' + duracion : ''}</p>
+                                            <div class="flex items-center gap-3 mt-1 text-[11px]">
+                                                ${audioUrl ? `<a href="${audioUrl}" target="_blank" rel="noopener" class="text-accent hover:underline">MP3 96k</a>` : ''}
+                                                ${portadaUrl ? `<a href="${portadaUrl}" target="_blank" rel="noopener" class="text-zinc-400 hover:text-white hover:underline">Portada WebP</a>` : ''}
+                                            </div>
+                                        </div>
+                                    </div>
+                                    ${audioUrl ? `<audio controls preload="none" src="${audioUrl}" class="w-full h-9"></audio>` : ''}
+                                </div>
+                            `;
+                        }).join('');
+                    }
+                }
+            }, (err) => {
+                console.error("[Cola Publicación Firestore Error]:", err);
+            });
+        }
+
+        window.previewCatalogoAudio = async function (projectId, btnEl) {
+            if (!auth.currentUser) return;
+            const origHtml = btnEl.innerHTML;
+            btnEl.disabled = true;
+            btnEl.innerHTML = `<span class="material-symbols-outlined text-[16px] animate-spin">progress_activity</span><span>Generando mezcla previa...</span>`;
+            try {
+                const idToken = await auth.currentUser.getIdToken(true);
+                const res = await fetch(`${FLASK_API}/api/admin/catalogo/${encodeURIComponent(projectId)}/generar-preview`, {
+                    method: 'POST',
+                    headers: { 'Authorization': `Bearer ${idToken}` }
+                });
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok) throw new Error(data.message || `Error (${res.status})`);
+
+                const box = document.getElementById(`preview-player-box-${projectId}`);
+                const audioEl = document.getElementById(`preview-audio-${projectId}`);
+                if (box && audioEl && data.preview_audio_url) {
+                    audioEl.src = data.preview_audio_url;
+                    box.classList.remove('hidden');
+                    audioEl.play().catch(() => {});
+                }
+                showToast('Vista previa lista para reproducir.', 'success');
+            } catch (err) {
+                console.error('Error en vista previa:', err);
+                showToast(err.message || 'No se pudo generar la vista previa.', 'error');
+            } finally {
+                btnEl.disabled = false;
+                btnEl.innerHTML = origHtml;
+            }
+        };
+
+        window.aprobarCatalogoItem = async function (projectId, btnEl) {
+            if (!auth.currentUser) return;
+            const origHtml = btnEl.innerHTML;
+            btnEl.disabled = true;
+            btnEl.innerHTML = `<span class="material-symbols-outlined text-[16px] animate-spin">progress_activity</span><span>Exportando MP3 96k + WebP...</span>`;
+            try {
+                const idToken = await auth.currentUser.getIdToken(true);
+                const res = await fetch(`${FLASK_API}/api/admin/catalogo/${encodeURIComponent(projectId)}/aprobar`, {
+                    method: 'POST',
+                    headers: {
+                        'Authorization': `Bearer ${idToken}`,
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({})
+                });
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok) throw new Error(data.message || `Error (${res.status})`);
+
+                showToast(`${data.message || 'Publicada con éxito'} (MP3: ${data.mp3_size_kb || '?'} KB · WebP: ${data.webp_size_kb || '?'} KB)`, 'success');
+            } catch (err) {
+                console.error('Error aprobando publicación:', err);
+                showToast(err.message || 'Error al aprobar la publicación.', 'error');
+                btnEl.disabled = false;
+                btnEl.innerHTML = origHtml;
+            }
+        };
+
+        window.rechazarCatalogoItem = async function (projectId, btnEl) {
+            if (!auth.currentUser) return;
+            const motivo = prompt('Motivo del rechazo (opcional):', 'Requiere ajustes en la sincronización o descripción.');
+            if (motivo === null) return;
+
+            const origHtml = btnEl.innerHTML;
+            btnEl.disabled = true;
+            btnEl.innerHTML = `<span class="material-symbols-outlined text-[16px] animate-spin">progress_activity</span><span>Rechazando...</span>`;
+            try {
+                const idToken = await auth.currentUser.getIdToken(true);
+                const res = await fetch(`${FLASK_API}/api/admin/catalogo/${encodeURIComponent(projectId)}/rechazar`, {
+                    method: 'POST',
+                    headers: {
+                        'Authorization': `Bearer ${idToken}`,
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({ motivo })
+                });
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok) throw new Error(data.message || `Error (${res.status})`);
+
+                showToast('Solicitud rechazada y retirada de la cola.', 'info');
+            } catch (err) {
+                console.error('Error rechazando solicitud:', err);
+                showToast(err.message || 'Error al rechazar solicitud.', 'error');
+                btnEl.disabled = false;
+                btnEl.innerHTML = origHtml;
+            }
+        };
 
 </script>
 </body>

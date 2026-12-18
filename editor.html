@@ -484,13 +484,26 @@
                     </button>
                     <div class="relative flex items-center gap-2">
                         <button
+                            class="hidden sm:flex px-3.5 py-1.5 rounded-md bg-primary/15 hover:bg-primary/25 border border-primary/40 text-primary font-semibold text-xs sm:text-sm transition-colors items-center gap-1.5 shadow-sm"
+                            id="open-publish-modal-btn" type="button"
+                            aria-haspopup="dialog" aria-controls="publish-review-modal">
+                            <span class="material-symbols-outlined text-[18px]" id="publish-btn-icon">publish</span>
+                            <span id="publish-btn-label">Enviar a revisar para publicar</span>
+                        </button>
+                        <button
                             class="px-4 py-1.5 rounded-md border border-outline-variant bg-surface text-on-surface font-semibold text-sm hover:bg-surface-container-high transition-colors flex items-center gap-2"
                             id="export-adv-btn"><span
                                 class="material-symbols-outlined text-[18px] text-primary">audio_file</span>
                             Exportar</button>
                         <!-- Dropdown Menu (Aparece abajo del botón sin taparlo) -->
-                        <div class="hidden absolute right-0 top-full mt-2 w-64 bg-surface-container border border-white/10 rounded-xl shadow-2xl z-[100] py-1.5 backdrop-blur-md"
+                        <div class="hidden absolute right-0 top-full mt-2 w-72 bg-surface-container border border-white/10 rounded-xl shadow-2xl z-[100] py-1.5 backdrop-blur-md"
                             id="export-dropdown">
+                            <button
+                                class="w-full text-left px-4 py-3 text-sm text-primary font-semibold hover:bg-white/5 transition-colors flex items-center gap-2 border-b border-white/5"
+                                id="export-publish-menu-btn" type="button">
+                                <span class="material-symbols-outlined text-primary text-[18px]">publish</span>
+                                Enviar a revisar para publicar
+                            </button>
                             <button
                                 class="w-full text-left px-4 py-3 text-sm text-on-surface hover:bg-white/5 transition-colors flex items-center gap-2"
                                 id="export-mp3-btn">
@@ -1061,6 +1074,102 @@
         </div>
     </div>
 
+    <!-- MODAL ACCESIBLE: ENVIAR A REVISAR PARA PUBLICAR EN CATÁLOGO -->
+    <div id="publish-review-modal" role="dialog" aria-modal="true" aria-labelledby="publish-modal-title"
+        aria-describedby="publish-modal-desc"
+        class="fixed inset-0 z-[120] hidden opacity-0 transition-opacity duration-200 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
+        <div class="bg-surface-container w-full max-w-lg rounded-2xl border border-white/15 shadow-2xl overflow-hidden max-h-[92vh] flex flex-col">
+            <div class="flex items-center justify-between px-5 py-4 border-b border-white/10 bg-surface-container-low/60">
+                <div class="flex items-center gap-2.5">
+                    <div class="w-9 h-9 rounded-xl bg-primary/15 border border-primary/30 flex items-center justify-center text-primary">
+                        <span class="material-symbols-outlined text-[20px]">publish</span>
+                    </div>
+                    <div>
+                        <h2 id="publish-modal-title" class="text-base font-bold text-white">Enviar a revisar para publicar</h2>
+                        <p id="publish-modal-desc" class="text-[11px] text-on-surface-variant">Se publicará únicamente el audio audiodescrito en MP3 ligero + portada WebP.</p>
+                    </div>
+                </div>
+                <button type="button" id="close-publish-modal-btn" aria-label="Cerrar ventana de publicación"
+                    class="p-1.5 rounded-lg text-on-surface-variant hover:text-white hover:bg-white/10 transition-colors">
+                    <span class="material-symbols-outlined text-[20px]">close</span>
+                </button>
+            </div>
+
+            <form id="publish-review-form" class="p-5 space-y-4 overflow-y-auto">
+                <div id="publish-current-status-banner" class="hidden p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs flex items-center gap-2">
+                    <span class="material-symbols-outlined text-[18px] shrink-0">hourglass_top</span>
+                    <span id="publish-current-status-text">Este proyecto ya se encuentra en revisión. Puedes actualizar sus datos si lo necesitas.</span>
+                </div>
+
+                <div>
+                    <label for="publish-titulo-input" class="block text-xs font-semibold text-white mb-1">Título de la obra <span class="text-red-400">*</span></label>
+                    <input id="publish-titulo-input" name="titulo" type="text" required maxlength="140"
+                        placeholder="Ej: El viaje silencioso"
+                        class="w-full bg-surface-container-high border border-white/10 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder-zinc-500 focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary" />
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                        <label for="publish-genero-select" class="block text-xs font-semibold text-white mb-1">Género <span class="text-red-400">*</span></label>
+                        <select id="publish-genero-select" name="genero" required
+                            class="w-full bg-surface-container-high border border-white/10 rounded-xl px-3 py-2.5 text-sm text-white focus:outline-none focus:border-primary">
+                            <option value="Drama">Drama</option>
+                            <option value="Terror">Terror</option>
+                            <option value="Comedia">Comedia</option>
+                            <option value="Documental">Documental</option>
+                            <option value="Cortometraje" selected>Cortometraje</option>
+                            <option value="Acción">Acción</option>
+                            <option value="Ciencia Ficción">Ciencia Ficción</option>
+                            <option value="Suspenso">Suspenso</option>
+                            <option value="Animación">Animación</option>
+                            <option value="Educativo">Educativo</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label for="publish-duracion-input" class="block text-xs font-semibold text-white mb-1">Duración</label>
+                        <input id="publish-duracion-input" name="duracion" type="text" readonly
+                            placeholder="00:00"
+                            class="w-full bg-surface-container-high/60 border border-white/10 rounded-xl px-3.5 py-2.5 text-sm text-zinc-300 font-mono cursor-default" />
+                    </div>
+                </div>
+
+                <div>
+                    <label for="publish-sinopsis-input" class="block text-xs font-semibold text-white mb-1">Sinopsis accesible <span class="text-red-400">*</span></label>
+                    <textarea id="publish-sinopsis-input" name="sinopsis" rows="3" required maxlength="1200"
+                        placeholder="Describe brevemente la trama o contenido para los oyentes del catálogo..."
+                        class="w-full bg-surface-container-high border border-white/10 rounded-xl p-3 text-sm text-white placeholder-zinc-500 focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary resize-none"></textarea>
+                </div>
+
+                <div>
+                    <label for="publish-portada-input" class="block text-xs font-semibold text-white mb-1">Portada personalizada <span class="text-zinc-400 font-normal">(opcional · se optimizará a WebP ligero)</span></label>
+                    <div class="flex items-center gap-3">
+                        <div class="w-20 h-14 rounded-lg bg-black/50 border border-white/10 overflow-hidden shrink-0 flex items-center justify-center">
+                            <img id="publish-portada-preview" alt="Vista previa de portada" class="hidden w-full h-full object-cover" />
+                            <span id="publish-portada-placeholder" class="material-symbols-outlined text-zinc-500 text-[22px]">image</span>
+                        </div>
+                        <div class="flex-1 min-w-0">
+                            <input id="publish-portada-input" name="portada" type="file" accept="image/png,image/jpeg,image/webp"
+                                class="block w-full text-xs text-zinc-300 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-primary/20 file:text-primary hover:file:bg-primary/30 cursor-pointer" />
+                            <p class="text-[10px] text-zinc-400 mt-1">Si no subes ninguna, se usará un fotograma del proyecto automáticamente.</p>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="pt-3 border-t border-white/10 flex justify-end gap-2.5">
+                    <button type="button" id="cancel-publish-modal-btn"
+                        class="px-4 py-2.5 rounded-xl bg-surface-container-high hover:bg-white/10 text-zinc-300 text-xs font-semibold transition-colors">
+                        Cancelar
+                    </button>
+                    <button type="submit" id="submit-publish-review-btn"
+                        class="px-5 py-2.5 rounded-xl bg-primary hover:bg-primary/90 text-on-primary text-xs font-bold transition-all flex items-center gap-1.5 shadow-lg">
+                        <span class="material-symbols-outlined text-[16px]">send</span>
+                        <span>Enviar a revisión</span>
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
     <!-- JavaScript – Motor Profesional AudescAI -->
     <script>
         document.addEventListener('DOMContentLoaded', () => {
@@ -1438,7 +1547,11 @@
                     const projDoc = await db.collection('usuarios').doc(uid).collection('proyectos').doc(id_proyecto).get();
                     if (projDoc.exists) {
                         const projData = projDoc.data();
+                        window._currentProjectMeta = projData;
                         document.querySelector('header h1').textContent = projData.name || 'Proyecto sin nombre';
+                        if (typeof window._syncPublishButtonUI === 'function') {
+                            window._syncPublishButtonUI(projData.estado_publicacion);
+                        }
                         if (projData.video_url) {
                             // Apuntar directamente al elemento video en lugar de usar <source> evita el error de URI
                             mainVideo.src = projData.video_url;
@@ -3583,6 +3696,222 @@
                 };
             }
             // --- END NEW DYNAMIC BUTTON LOGIC ---
+
+            // ═══════════════════════════════════════════════════════════
+            //  FLUJO: ENVIAR A REVISAR PARA PUBLICAR EN CATÁLOGO
+            // ═══════════════════════════════════════════════════════════
+            const publishModal = document.getElementById('publish-review-modal');
+            const openPublishBtn = document.getElementById('open-publish-modal-btn');
+            const exportPublishMenuBtn = document.getElementById('export-publish-menu-btn');
+            const closePublishBtn = document.getElementById('close-publish-modal-btn');
+            const cancelPublishBtn = document.getElementById('cancel-publish-modal-btn');
+            const publishForm = document.getElementById('publish-review-form');
+            const publishTituloInput = document.getElementById('publish-titulo-input');
+            const publishGeneroSelect = document.getElementById('publish-genero-select');
+            const publishDuracionInput = document.getElementById('publish-duracion-input');
+            const publishSinopsisInput = document.getElementById('publish-sinopsis-input');
+            const publishPortadaInput = document.getElementById('publish-portada-input');
+            const publishPortadaPreview = document.getElementById('publish-portada-preview');
+            const publishPortadaPlaceholder = document.getElementById('publish-portada-placeholder');
+            const publishBtnLabel = document.getElementById('publish-btn-label');
+            const publishBtnIcon = document.getElementById('publish-btn-icon');
+            const publishStatusBanner = document.getElementById('publish-current-status-banner');
+            const publishStatusText = document.getElementById('publish-current-status-text');
+            const submitPublishBtn = document.getElementById('submit-publish-review-btn');
+
+            function formatPublishDuration(sec) {
+                if (!sec || !isFinite(sec) || sec <= 0) return '00:00';
+                const total = Math.round(sec);
+                const h = Math.floor(total / 3600);
+                const m = Math.floor((total % 3600) / 60);
+                const s = total % 60;
+                if (h > 0) return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+                return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+            }
+
+            window._syncPublishButtonUI = function (estadoPub) {
+                if (!openPublishBtn || !publishBtnLabel || !publishBtnIcon) return;
+                if (estadoPub === 'publicada') {
+                    publishBtnLabel.textContent = 'Publicado en Catálogo';
+                    publishBtnIcon.textContent = 'verified';
+                    openPublishBtn.className = 'hidden sm:flex px-3.5 py-1.5 rounded-md bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-400 font-semibold text-xs sm:text-sm transition-colors items-center gap-1.5 shadow-sm';
+                } else if (estadoPub === 'en_revision') {
+                    publishBtnLabel.textContent = 'En revisión';
+                    publishBtnIcon.textContent = 'hourglass_top';
+                    openPublishBtn.className = 'hidden sm:flex px-3.5 py-1.5 rounded-md bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-300 font-semibold text-xs sm:text-sm transition-colors items-center gap-1.5 shadow-sm';
+                } else {
+                    publishBtnLabel.textContent = 'Enviar a revisar para publicar';
+                    publishBtnIcon.textContent = 'publish';
+                    openPublishBtn.className = 'hidden sm:flex px-3.5 py-1.5 rounded-md bg-primary/15 hover:bg-primary/25 border border-primary/40 text-primary font-semibold text-xs sm:text-sm transition-colors items-center gap-1.5 shadow-sm';
+                }
+            };
+
+            function openPublishReviewModal() {
+                exportDropdown?.classList.add('hidden');
+                if (!auth.currentUser) {
+                    showToast('Debes iniciar sesión para enviar a revisión.', 'error');
+                    return;
+                }
+                if (!blocks.length) {
+                    showToast('Añade al menos un bloque de audiodescripción antes de publicar.', 'warn');
+                    return;
+                }
+
+                const meta = window._currentProjectMeta || {};
+                if (publishTituloInput && !publishTituloInput.value) {
+                    publishTituloInput.value = meta.titulo_publicacion || meta.name || document.querySelector('header h1')?.textContent?.trim() || '';
+                }
+                if (publishSinopsisInput && !publishSinopsisInput.value && meta.sinopsis_publicacion) {
+                    publishSinopsisInput.value = meta.sinopsis_publicacion;
+                }
+                if (publishGeneroSelect && meta.genero_publicacion) {
+                    publishGeneroSelect.value = meta.genero_publicacion;
+                }
+                if (publishDuracionInput) {
+                    const dur = (mainVideo.duration && isFinite(mainVideo.duration))
+                        ? mainVideo.duration
+                        : (blocks.length ? Math.max(...blocks.map(b => Number(b.end || 0))) : 0);
+                    publishDuracionInput.value = formatPublishDuration(dur);
+                }
+
+                if (meta.thumbnailUrl && (!publishPortadaInput?.files || !publishPortadaInput.files.length)) {
+                    publishPortadaPreview.src = meta.thumbnailUrl;
+                    publishPortadaPreview.classList.remove('hidden');
+                    publishPortadaPlaceholder.classList.add('hidden');
+                }
+
+                if (publishStatusBanner && publishStatusText) {
+                    if (meta.estado_publicacion === 'en_revision') {
+                        publishStatusText.textContent = 'Este proyecto ya está en revisión por el Superadministrador. Puedes reenviar si deseas actualizar los datos.';
+                        publishStatusBanner.classList.remove('hidden');
+                    } else if (meta.estado_publicacion === 'publicada') {
+                        publishStatusText.textContent = 'Esta obra ya fue aprobada y publicada en el catálogo.';
+                        publishStatusBanner.classList.remove('hidden');
+                    } else {
+                        publishStatusBanner.classList.add('hidden');
+                    }
+                }
+
+                publishModal.classList.remove('hidden');
+                setTimeout(() => {
+                    publishModal.classList.remove('opacity-0');
+                    publishTituloInput?.focus();
+                }, 20);
+            }
+
+            function closePublishReviewModal() {
+                if (!publishModal) return;
+                publishModal.classList.add('opacity-0');
+                setTimeout(() => publishModal.classList.add('hidden'), 200);
+            }
+
+            openPublishBtn?.addEventListener('click', openPublishReviewModal);
+            exportPublishMenuBtn?.addEventListener('click', openPublishReviewModal);
+            closePublishBtn?.addEventListener('click', closePublishReviewModal);
+            cancelPublishBtn?.addEventListener('click', closePublishReviewModal);
+            publishModal?.addEventListener('click', (e) => {
+                if (e.target === publishModal) closePublishReviewModal();
+            });
+            document.addEventListener('keydown', (e) => {
+                if (e.key === 'Escape' && publishModal && !publishModal.classList.contains('hidden')) {
+                    closePublishReviewModal();
+                }
+            });
+
+            publishPortadaInput?.addEventListener('change', (e) => {
+                const file = e.target.files?.[0];
+                if (!file) return;
+                const reader = new FileReader();
+                reader.onload = (ev) => {
+                    publishPortadaPreview.src = ev.target.result;
+                    publishPortadaPreview.classList.remove('hidden');
+                    publishPortadaPlaceholder.classList.add('hidden');
+                };
+                reader.readAsDataURL(file);
+            });
+
+            publishForm?.addEventListener('submit', async (e) => {
+                e.preventDefault();
+                const user = auth.currentUser;
+                if (!user || !id_proyecto) return;
+
+                const isSuper = (user.email || '').toLowerCase() === 'editor.online.latam@gmail.com';
+                if (!user.emailVerified && !isSuper) {
+                    showToast('Debes verificar tu correo electrónico antes de solicitar publicación.', 'warn');
+                    return;
+                }
+
+                const titulo = (publishTituloInput.value || '').trim();
+                const sinopsis = (publishSinopsisInput.value || '').trim();
+                const genero = publishGeneroSelect.value || 'Cortometraje';
+                const duracion = publishDuracionInput.value || '00:00';
+
+                if (!titulo || !sinopsis) {
+                    showToast('Completa el título y la sinopsis.', 'warn');
+                    return;
+                }
+
+                submitPublishBtn.disabled = true;
+                const origBtnHtml = submitPublishBtn.innerHTML;
+                submitPublishBtn.innerHTML = '<span class="material-symbols-outlined text-[16px] animate-spin">progress_activity</span><span>Enviando...</span>';
+
+                try {
+                    await persistData();
+                    const idToken = await user.getIdToken(true);
+                    const meta = window._currentProjectMeta || {};
+
+                    const fd = new FormData();
+                    fd.append('titulo', titulo);
+                    fd.append('sinopsis', sinopsis);
+                    fd.append('genero', genero);
+                    fd.append('duracion', duracion);
+                    fd.append('video_url', meta.video_url || mainVideo.src || '');
+                    fd.append('thumbnail_url', meta.thumbnailUrl || '');
+                    fd.append('ad_volume', String(getEffectiveAiVolume()));
+                    fd.append('bloques_json', JSON.stringify(blocks.map(b => ({
+                        id: b.id,
+                        start: Number(b.start || 0),
+                        end: Number(b.end || 0),
+                        text: b.text || '',
+                        voice: b.voice || 'es-MX-JorgeNeural',
+                        rate: b.rate || '+0%'
+                    }))));
+
+                    if (publishPortadaInput?.files?.[0]) {
+                        fd.append('portada', publishPortadaInput.files[0]);
+                    }
+
+                    const res = await fetch(`${FLASK_API}/api/proyectos/${encodeURIComponent(id_proyecto)}/solicitar-publicacion`, {
+                        method: 'POST',
+                        headers: {
+                            'Authorization': `Bearer ${idToken}`
+                        },
+                        body: fd
+                    });
+
+                    const resData = await res.json().catch(() => ({}));
+                    if (!res.ok) {
+                        throw new Error(resData.message || `Error del servidor (${res.status})`);
+                    }
+
+                    window._currentProjectMeta = {
+                        ...(window._currentProjectMeta || {}),
+                        estado_publicacion: 'en_revision',
+                        titulo_publicacion: titulo,
+                        sinopsis_publicacion: sinopsis,
+                        genero_publicacion: genero
+                    };
+                    window._syncPublishButtonUI('en_revision');
+                    closePublishReviewModal();
+                    showToast('¡Enviado a revisión! El administrador revisará tu audiodescripción para publicarla.', 'success');
+                } catch (err) {
+                    console.error('[Publicación Error]:', err);
+                    showToast(err.message || 'No se pudo enviar la solicitud de publicación.', 'error');
+                } finally {
+                    submitPublishBtn.disabled = false;
+                    submitPublishBtn.innerHTML = origBtnHtml;
+                }
+            });
 
         }); // DOMContentLoaded
 

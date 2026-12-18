@@ -9,3 +9,4 @@ httpx
 soundfile
 celery[redis]>=5.5.0,<5.7.0
 Pillow
+firebase-admin>=6.5.0

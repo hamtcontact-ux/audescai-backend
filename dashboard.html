@@ -1593,7 +1593,19 @@
                         dotClass = 'bg-blue-400';
                     }
 
+                    let pubBadgeHtml = '';
+                    if (proj.estado_publicacion === 'publicada') {
+                        pubBadgeHtml = `<span class="absolute top-3 left-3 z-10 px-2.5 py-1 rounded-full text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-400/40 backdrop-blur-md flex items-center gap-1"><span class="material-symbols-outlined text-[13px]">verified</span>Publicado</span>`;
+                    } else if (proj.estado_publicacion === 'en_revision') {
+                        pubBadgeHtml = `<span class="absolute top-3 left-3 z-10 px-2.5 py-1 rounded-full text-[10px] font-bold bg-amber-500/20 text-amber-200 border border-amber-400/40 backdrop-blur-md flex items-center gap-1"><span class="material-symbols-outlined text-[13px]">hourglass_top</span>En revisión</span>`;
+                    } else if (proj.estado_publicacion === 'rechazada') {
+                        pubBadgeHtml = `<span class="absolute top-3 left-3 z-10 px-2.5 py-1 rounded-full text-[10px] font-bold bg-red-500/20 text-red-300 border border-red-400/40 backdrop-blur-md flex items-center gap-1"><span class="material-symbols-outlined text-[13px]">cancel</span>Revisión rechazada</span>`;
+                    }
+
+                    const canRequestPublish = (proj.status === 'Listo para editar' || proj.status === 'Renderizado') && proj.estado_publicacion !== 'publicada';
+
                     card.innerHTML = `
+                        ${pubBadgeHtml}
                         <button class="delete-project-btn absolute top-3 right-3 z-10 w-8 h-8 rounded-full bg-black/60 backdrop-blur-md border border-white/15 flex items-center justify-center text-white/70 hover:text-red-400 hover:bg-red-500/20 hover:border-red-500/40 transition-all duration-200 shadow-md" data-id="${proj.id}">
                             <span class="material-symbols-outlined text-[17px]">delete</span>
                         </button>
@@ -1612,18 +1624,32 @@
                                     <span>${new Date(proj.createdAt?.seconds * 1000 || Date.now()).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })}</span>
                                 </p>
                             </div>
-                            <div class="flex items-center justify-between pt-3 border-t border-white/5">
+                            <div class="flex items-center justify-between gap-2 pt-3 border-t border-white/5">
                                 <span class="inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-semibold ${statusClass}">
                                     <span class="w-1.5 h-1.5 rounded-full ${dotClass} mr-1.5"></span>
                                     ${proj.status}
                                 </span>
-                                <span class="text-[11px] font-bold text-zinc-400 group-hover:text-white flex items-center gap-0.5 transition-colors">
-                                    <span>Editar</span>
-                                    <span class="material-symbols-outlined text-[14px]">arrow_forward</span>
-                                </span>
+                                <div class="flex items-center gap-2">
+                                    ${canRequestPublish ? `
+                                        <button type="button" class="publish-project-btn px-2.5 py-1 rounded-lg bg-primary/15 hover:bg-primary/25 border border-primary/35 text-primary text-[11px] font-bold flex items-center gap-1 transition-colors" title="Enviar a revisar para publicar">
+                                            <span class="material-symbols-outlined text-[13px]">publish</span>
+                                            <span>${proj.estado_publicacion === 'en_revision' ? 'Actualizar envío' : 'Publicar'}</span>
+                                        </button>
+                                    ` : ''}
+                                    <span class="text-[11px] font-bold text-zinc-400 group-hover:text-white flex items-center gap-0.5 transition-colors">
+                                        <span>Editar</span>
+                                        <span class="material-symbols-outlined text-[14px]">arrow_forward</span>
+                                    </span>
+                                </div>
                             </div>
                         </div>
                     `;
+
+                    const pubBtn = card.querySelector('.publish-project-btn');
+                    pubBtn?.addEventListener('click', (e) => {
+                        e.stopPropagation();
+                        window.openDashboardPublishModal(proj);
+                    });
                     
                     const deleteBtn = card.querySelector('.delete-project-btn');
                     deleteBtn.addEventListener('click', (e) => {
@@ -2160,8 +2186,207 @@
                     confirmDeleteBtn.disabled = false;
                 }
             });
+
+            // --- MODAL ACCESIBLE DE SOLICITUD DE PUBLICACIÓN DESDE DASHBOARD ---
+            let selectedProjectForPublish = null;
+            const dashPubModal = document.getElementById('dash-publish-modal');
+            const dashPubForm = document.getElementById('dash-publish-form');
+            const dashPubTitulo = document.getElementById('dash-pub-titulo');
+            const dashPubGenero = document.getElementById('dash-pub-genero');
+            const dashPubDuracion = document.getElementById('dash-pub-duracion');
+            const dashPubSinopsis = document.getElementById('dash-pub-sinopsis');
+            const dashPubPortada = document.getElementById('dash-pub-portada');
+            const dashPubPreview = document.getElementById('dash-pub-preview');
+            const dashPubPlaceholder = document.getElementById('dash-pub-placeholder');
+            const dashPubSubmitBtn = document.getElementById('dash-pub-submit-btn');
+
+            window.openDashboardPublishModal = function (proj) {
+                selectedProjectForPublish = proj;
+                if (!dashPubModal) return;
+                dashPubForm?.reset();
+                dashPubTitulo.value = proj.titulo_publicacion || proj.name || '';
+                dashPubSinopsis.value = proj.sinopsis_publicacion || '';
+                dashPubGenero.value = proj.genero_publicacion || 'Cortometraje';
+                dashPubDuracion.value = proj.duracion_publicacion || '';
+                if (proj.thumbnailUrl) {
+                    dashPubPreview.src = proj.thumbnailUrl;
+                    dashPubPreview.classList.remove('hidden');
+                    dashPubPlaceholder.classList.add('hidden');
+                } else {
+                    dashPubPreview.classList.add('hidden');
+                    dashPubPlaceholder.classList.remove('hidden');
+                }
+                dashPubModal.classList.remove('hidden');
+                setTimeout(() => {
+                    dashPubModal.classList.remove('opacity-0');
+                    dashPubTitulo?.focus();
+                }, 20);
+            };
+
+            function closeDashboardPublishModal() {
+                if (!dashPubModal) return;
+                dashPubModal.classList.add('opacity-0');
+                setTimeout(() => dashPubModal.classList.add('hidden'), 200);
+                selectedProjectForPublish = null;
+            }
+
+            document.getElementById('close-dash-pub-btn')?.addEventListener('click', closeDashboardPublishModal);
+            document.getElementById('cancel-dash-pub-btn')?.addEventListener('click', closeDashboardPublishModal);
+            dashPubModal?.addEventListener('click', (e) => {
+                if (e.target === dashPubModal) closeDashboardPublishModal();
+            });
+            document.addEventListener('keydown', (e) => {
+                if (e.key === 'Escape' && dashPubModal && !dashPubModal.classList.contains('hidden')) {
+                    closeDashboardPublishModal();
+                }
+            });
+
+            dashPubPortada?.addEventListener('change', (e) => {
+                const f = e.target.files?.[0];
+                if (!f) return;
+                const reader = new FileReader();
+                reader.onload = (ev) => {
+                    dashPubPreview.src = ev.target.result;
+                    dashPubPreview.classList.remove('hidden');
+                    dashPubPlaceholder.classList.add('hidden');
+                };
+                reader.readAsDataURL(f);
+            });
+
+            dashPubForm?.addEventListener('submit', async (e) => {
+                e.preventDefault();
+                const user = auth.currentUser;
+                if (!user || !selectedProjectForPublish) return;
+
+                const isSuper = (user.email || '').toLowerCase() === SUPERADMIN_EMAIL.toLowerCase();
+                if (!user.emailVerified && !isSuper) {
+                    showToast('Debes verificar tu correo electrónico antes de solicitar publicación.', 'warn');
+                    return;
+                }
+
+                const titulo = (dashPubTitulo.value || '').trim();
+                const sinopsis = (dashPubSinopsis.value || '').trim();
+                const genero = dashPubGenero.value || 'Cortometraje';
+                const duracion = (dashPubDuracion.value || '').trim();
+                if (!titulo || !sinopsis) {
+                    showToast('El título y la sinopsis son obligatorios.', 'warn');
+                    return;
+                }
+
+                dashPubSubmitBtn.disabled = true;
+                const origTxt = dashPubSubmitBtn.innerHTML;
+                dashPubSubmitBtn.innerHTML = '<span class="material-symbols-outlined text-[16px] animate-spin">progress_activity</span><span>Enviando...</span>';
+
+                try {
+                    const idToken = await user.getIdToken(true);
+                    const fd = new FormData();
+                    fd.append('titulo', titulo);
+                    fd.append('sinopsis', sinopsis);
+                    fd.append('genero', genero);
+                    fd.append('duracion', duracion);
+                    fd.append('video_url', selectedProjectForPublish.video_url || '');
+                    fd.append('thumbnail_url', selectedProjectForPublish.thumbnailUrl || '');
+                    if (dashPubPortada?.files?.[0]) {
+                        fd.append('portada', dashPubPortada.files[0]);
+                    }
+
+                    const res = await fetch(`${FLASK_API}/api/proyectos/${encodeURIComponent(selectedProjectForPublish.id)}/solicitar-publicacion`, {
+                        method: 'POST',
+                        headers: { 'Authorization': `Bearer ${idToken}` },
+                        body: fd
+                    });
+                    const resData = await res.json().catch(() => ({}));
+                    if (!res.ok) {
+                        throw new Error(resData.message || `Error del servidor (${res.status})`);
+                    }
+                    closeDashboardPublishModal();
+                    showToast('¡Proyecto enviado a revisión para publicar!', 'success');
+                } catch (err) {
+                    console.error('[Dashboard Publish Error]:', err);
+                    showToast(err.message || 'No se pudo enviar a revisión.', 'error');
+                } finally {
+                    dashPubSubmitBtn.disabled = false;
+                    dashPubSubmitBtn.innerHTML = origTxt;
+                }
+            });
         });
     </script>
+
+    <!-- MODAL ACCESIBLE: ENVIAR A REVISAR PARA PUBLICAR (DESDE DASHBOARD) -->
+    <div id="dash-publish-modal" role="dialog" aria-modal="true" aria-labelledby="dash-pub-title"
+        class="fixed inset-0 z-50 hidden opacity-0 transition-opacity duration-200 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
+        <div class="glass-panel bg-surface-container w-full max-w-lg rounded-2xl border border-white/15 shadow-2xl overflow-hidden max-h-[92vh] flex flex-col">
+            <div class="flex items-center justify-between px-5 py-4 border-b border-white/10">
+                <div class="flex items-center gap-2.5">
+                    <div class="w-9 h-9 rounded-xl bg-primary/15 border border-primary/30 flex items-center justify-center text-primary">
+                        <span class="material-symbols-outlined text-[20px]">publish</span>
+                    </div>
+                    <div>
+                        <h3 id="dash-pub-title" class="text-sm font-bold text-white">Enviar a revisar para publicar</h3>
+                        <p class="text-[11px] text-zinc-400">Exportación ligera exclusiva en MP3 + portada WebP al catálogo.</p>
+                    </div>
+                </div>
+                <button type="button" id="close-dash-pub-btn" aria-label="Cerrar modal" class="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/10">
+                    <span class="material-symbols-outlined text-[20px]">close</span>
+                </button>
+            </div>
+            <form id="dash-publish-form" class="p-5 space-y-4 overflow-y-auto">
+                <div>
+                    <label for="dash-pub-titulo" class="block text-xs font-semibold text-white mb-1">Título <span class="text-red-400">*</span></label>
+                    <input id="dash-pub-titulo" type="text" required maxlength="140" placeholder="Título de la película o video"
+                        class="w-full bg-surface-container-high border border-white/10 rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-primary" />
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                        <label for="dash-pub-genero" class="block text-xs font-semibold text-white mb-1">Género <span class="text-red-400">*</span></label>
+                        <select id="dash-pub-genero" required
+                            class="w-full bg-surface-container-high border border-white/10 rounded-xl px-3 py-2.5 text-xs text-white focus:outline-none focus:border-primary">
+                            <option value="Drama">Drama</option>
+                            <option value="Terror">Terror</option>
+                            <option value="Comedia">Comedia</option>
+                            <option value="Documental">Documental</option>
+                            <option value="Cortometraje" selected>Cortometraje</option>
+                            <option value="Acción">Acción</option>
+                            <option value="Ciencia Ficción">Ciencia Ficción</option>
+                            <option value="Suspenso">Suspenso</option>
+                            <option value="Animación">Animación</option>
+                            <option value="Educativo">Educativo</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label for="dash-pub-duracion" class="block text-xs font-semibold text-white mb-1">Duración (opcional)</label>
+                        <input id="dash-pub-duracion" type="text" placeholder="Ej: 12:30"
+                            class="w-full bg-surface-container-high border border-white/10 rounded-xl px-3.5 py-2.5 text-xs text-white font-mono focus:outline-none focus:border-primary" />
+                    </div>
+                </div>
+                <div>
+                    <label for="dash-pub-sinopsis" class="block text-xs font-semibold text-white mb-1">Sinopsis <span class="text-red-400">*</span></label>
+                    <textarea id="dash-pub-sinopsis" rows="3" required maxlength="1200" placeholder="Describe la obra para el catálogo accesible..."
+                        class="w-full bg-surface-container-high border border-white/10 rounded-xl p-3 text-xs text-white focus:outline-none focus:border-primary resize-none"></textarea>
+                </div>
+                <div>
+                    <label for="dash-pub-portada" class="block text-xs font-semibold text-white mb-1">Portada (opcional · se convierte a WebP)</label>
+                    <div class="flex items-center gap-3">
+                        <div class="w-20 h-14 rounded-lg bg-black/50 border border-white/10 overflow-hidden shrink-0 flex items-center justify-center">
+                            <img id="dash-pub-preview" alt="Vista previa de portada" class="hidden w-full h-full object-cover" />
+                            <span id="dash-pub-placeholder" class="material-symbols-outlined text-zinc-500 text-[22px]">image</span>
+                        </div>
+                        <input id="dash-pub-portada" type="file" accept="image/png,image/jpeg,image/webp"
+                            class="block w-full text-xs text-zinc-300 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-primary/20 file:text-primary hover:file:bg-primary/30 cursor-pointer" />
+                    </div>
+                </div>
+                <div class="pt-3 border-t border-white/10 flex justify-end gap-2">
+                    <button type="button" id="cancel-dash-pub-btn" class="px-4 py-2 rounded-xl bg-surface-container-high text-xs text-zinc-300 hover:text-white">
+                        Cancelar
+                    </button>
+                    <button type="submit" id="dash-pub-submit-btn" class="px-5 py-2 rounded-xl bg-primary hover:bg-primary-hover text-white font-bold text-xs flex items-center gap-1.5 shadow-lg">
+                        <span class="material-symbols-outlined text-[16px]">send</span>
+                        <span>Enviar a revisión</span>
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
     <!-- MODAL DE LÍMITE DE PROYECTOS PARA USUARIOS FREE -->
     <div id="project-limit-modal" class="fixed inset-0 z-50 hidden opacity-0 transition-opacity duration-200 flex items-center justify-center p-4 bg-background/80 backdrop-blur-md">
         <div class="glass-panel w-full max-w-md rounded-2xl border border-white/15 p-6 relative shadow-2xl text-center space-y-5">
