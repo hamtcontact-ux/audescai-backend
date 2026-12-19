@@ -3484,6 +3484,15 @@ def api_solicitar_publicacion(project_id):
             portada_str = str(existing_proj.get("portada_publicacion_url") or existing_proj.get("thumbnailUrl") or "").strip()
         if not bloques:
             bloques = firestore_list_collection(f"{proj_doc_path}/bloques", bearer_token=auth_info["raw_token"])
+        bloques = [
+            bloque for bloque in bloques
+            if isinstance(bloque, dict) and str(bloque.get("text") or "").strip()
+        ]
+        if not bloques:
+            return jsonify({
+                "status": "error",
+                "message": "El proyecto no contiene bloques de audiodescripción para enviar a revisión."
+            }), 400
 
         # Si el colaborador adjuntó un archivo de audio (.mp3 / .wav), validarlo y guardarlo en /app/catalogo
         custom_audio_local_path = ""
@@ -3525,6 +3534,11 @@ def api_solicitar_publicacion(project_id):
 
         # Autodetectar duración real del video o bloques si aún no se calculó
         local_video_candidate = _resolver_video_local_proyecto(safe_pid, video_url)
+        if not video_url and not local_video_candidate:
+            return jsonify({
+                "status": "error",
+                "message": "No se encontró el video original del proyecto para enviar a revisión."
+            }), 400
         if duracion_seg <= 0 and local_video_candidate:
             duracion_seg = detectar_duracion_segundos(local_video_candidate)
         if duracion_seg <= 0 and bloques:
@@ -3568,10 +3582,13 @@ def api_solicitar_publicacion(project_id):
             "duracion": duracion,
             "duracion_segundos": duracion_seg,
             "video_url": video_url,
+            "video_source_url": video_url,
             "custom_audio_local_path": custom_audio_local_path,
             "custom_audio_url": custom_audio_public_url,
             "ad_volume": ad_volume,
             "bloques": bloques,
+            "bloques_count": len([b for b in bloques if isinstance(b, dict) and str(b.get("text") or "").strip()]),
+            "tipo_medio": "video",
             "portada_preview_path": preview_webp_path if os.path.exists(preview_webp_path) else "",
             "portada_fallback_str": portada_url_directa or (portada_str if (portada_str and not str(portada_str).startswith("data:")) else ""),
             "acepta_derechos_autor": True,
@@ -3614,6 +3631,7 @@ def api_solicitar_publicacion(project_id):
             "duracion_segundos": duracion_seg,
             "anio": datetime.now(timezone.utc).year,
             "bloques_count": len([b for b in (bloques or []) if str(b.get("text") or "").strip()]),
+            "tipo_medio": "video",
             "ad_volume": ad_volume,
             "video_source_url": video_url,
             "custom_audio_url": custom_audio_public_url,
@@ -3645,6 +3663,8 @@ def api_solicitar_publicacion(project_id):
             "estado_publicacion": "en_revision",
             "duracion": duracion,
             "duracion_segundos": duracion_seg,
+            "video_preservado": bool(video_url or local_video_candidate),
+            "bloques_ad_guardados": len([b for b in bloques if isinstance(b, dict) and str(b.get("text") or "").strip()]),
             "portada_preview_url": portada_preview_url
         }), 200
 
@@ -4100,6 +4120,10 @@ def api_admin_quitar_catalogo(project_id):
                     os.remove(meta_p)
                 except Exception:
                     pass
+            try:
+                redis_client.hdel("catalogo:pending_meta", safe_pid)
+            except Exception as redis_error:
+                print(f"[Eliminar Catálogo Warning] No se pudo limpiar Redis para {safe_pid}: {redis_error}", flush=True)
             firestore_delete_doc(f"catalogo_peliculas/{safe_pid}", bearer_token=auth_info["raw_token"])
             if insumos["uid_creador"]:
                 try:
@@ -4136,6 +4160,10 @@ def api_admin_quitar_catalogo(project_id):
         if meta:
             meta["estado"] = "retirada"
             _guardar_meta_catalogo(safe_pid, meta)
+        try:
+            redis_client.hdel("catalogo:pending_meta", safe_pid)
+        except Exception as redis_error:
+            print(f"[Retirar Catálogo Warning] No se pudo limpiar Redis para {safe_pid}: {redis_error}", flush=True)
 
         return jsonify({
             "status": "success",
@@ -4207,6 +4235,10 @@ def api_admin_rechazar_catalogo(project_id):
             meta["estado"] = "rechazada"
             meta["motivo_rechazo"] = motivo
             _guardar_meta_catalogo(safe_pid, meta)
+        try:
+            redis_client.hdel("catalogo:pending_meta", safe_pid)
+        except Exception as redis_error:
+            print(f"[Rechazar Catálogo Warning] No se pudo limpiar Redis para {safe_pid}: {redis_error}", flush=True)
 
         return jsonify({
             "status": "success",
@@ -4568,8 +4600,7 @@ def preparar_video_original_y_pista_ad_catalogo(project_id, video_url, bloques, 
 @app.route('/api/admin/catalogo/cola', methods=['GET', 'OPTIONS'])
 def api_admin_listar_cola_catalogo():
     """
-    Devuelve al Administrador todas las solicitudes de colaboradores guardadas en el servidor
-    (meta_*.json y Redis) para que siempre sean visibles en el Panel Admin y Dashboard Admin.
+    Une las solicitudes de metadatos locales, Redis y Firestore para mostrarlas en Admin y Dashboard.
     """
     if request.method == 'OPTIONS':
         resp = Response()
@@ -4584,6 +4615,40 @@ def api_admin_listar_cola_catalogo():
             return jsonify({"status": "error", "message": "No tienes permisos para consultar esta sección."}), 403
 
         items_map = {}
+
+        def agregar_item(project_id, data):
+            if not isinstance(data, dict):
+                return
+            try:
+                pid = _sanitizar_project_id(project_id or data.get("proyecto_id") or data.get("id"))
+            except ValueError:
+                return
+            item = dict(items_map.get(pid, {}))
+            item.update(data)
+            item["id"] = pid
+            item["proyecto_id"] = pid
+            item["video_source_url"] = item.get("video_source_url") or item.get("video_url") or ""
+            item["video_url"] = item.get("video_url") or item["video_source_url"]
+            item["custom_audio_url"] = item.get("custom_audio_url") or item.get("audio_publicacion_url") or ""
+            item["portada_url"] = (
+                item.get("portada_url")
+                or item.get("portada_preview_url")
+                or item.get("portada_fallback_str")
+                or item.get("portada_directa_url")
+                or ""
+            )
+            item["bloques_count"] = item.get("bloques_count")
+            if item["bloques_count"] is None:
+                bloques_item = item.get("bloques") or []
+                item["bloques_count"] = len([
+                    bloque for bloque in bloques_item
+                    if isinstance(bloque, dict) and str(bloque.get("text") or "").strip()
+                ])
+            item["estado"] = item.get("estado") or ("publicada" if item.get("publicada") else "en_revision")
+            item["publicada"] = bool(item.get("publicada")) or item["estado"] == "publicada"
+            item["tipo_medio"] = item.get("tipo_medio") or "video"
+            items_map[pid] = item
+
         if os.path.exists(CATALOGO_DIR):
             for fn in os.listdir(CATALOGO_DIR):
                 if fn.startswith("meta_") and fn.endswith(".json"):
@@ -4591,33 +4656,81 @@ def api_admin_listar_cola_catalogo():
                     try:
                         with open(full_p, "r", encoding="utf-8") as f_m:
                             m_data = json.load(f_m)
-                        pid = m_data.get("proyecto_id") or fn[5:-5]
-                        estado_m = m_data.get("estado") or "en_revision"
-                        items_map[pid] = {
-                            "id": pid,
-                            "proyecto_id": pid,
-                            "publicada": (estado_m == "publicada"),
-                            "estado": estado_m,
-                            "uid_creador": m_data.get("uid_creador", ""),
-                            "email_creador": m_data.get("email_creador", ""),
-                            "titulo": m_data.get("titulo", "Sin título"),
-                            "sinopsis": m_data.get("sinopsis", ""),
-                            "genero": m_data.get("genero", "Cortometraje"),
-                            "duracion": m_data.get("duracion", ""),
-                            "duracion_segundos": m_data.get("duracion_segundos", 0),
-                            "tipo_medio": m_data.get("tipo_medio", "audio"),
-                            "audio_url": m_data.get("audio_url", ""),
-                            "video_url": m_data.get("video_url", ""),
-                            "ad_track_url": m_data.get("ad_track_url", ""),
-                            "portada_url": m_data.get("portada_url") or m_data.get("portada_fallback_str") or "",
-                            "portada_directa_url": m_data.get("portada_fallback_str") or "",
-                            "custom_audio_url": m_data.get("custom_audio_url") or "",
-                            "submitted_at": m_data.get("submitted_at", 0)
-                        }
-                    except Exception:
-                        pass
+                        if isinstance(m_data, dict):
+                            pid = m_data.get("proyecto_id") or fn[5:-5]
+                            agregar_item(pid, m_data)
+                        else:
+                            print(f"[Cola Catálogo Warning] Metadatos inválidos en {full_p}.", flush=True)
+                    except (OSError, ValueError) as meta_error:
+                        print(f"[Cola Catálogo Warning] No se pudo leer {full_p}: {meta_error}", flush=True)
 
-        return jsonify({"status": "success", "items": list(items_map.values())}), 200
+        try:
+            for raw_pid, raw_json in redis_client.hgetall("catalogo:pending_meta").items():
+                try:
+                    pid = raw_pid.decode("utf-8") if isinstance(raw_pid, bytes) else str(raw_pid)
+                    payload = raw_json.decode("utf-8") if isinstance(raw_json, bytes) else str(raw_json)
+                    agregar_item(pid, json.loads(payload))
+                except (UnicodeDecodeError, ValueError) as redis_item_error:
+                    print(f"[Cola Catálogo Warning] Metadatos Redis inválidos: {redis_item_error}", flush=True)
+        except Exception as redis_error:
+            print(f"[Cola Catálogo Warning] No se pudo leer la cola Redis: {redis_error}", flush=True)
+
+        try:
+            for firestore_item in firestore_list_collection(
+                "catalogo_peliculas",
+                bearer_token=auth_info["raw_token"]
+            ):
+                agregar_item(firestore_item.get("proyecto_id") or firestore_item.get("id"), firestore_item)
+        except Exception as firestore_error:
+            print(f"[Cola Catálogo Warning] No se pudo leer Firestore: {firestore_error}", flush=True)
+            if not items_map:
+                raise
+
+        def submitted_at(item):
+            try:
+                return int(item.get("submitted_at") or 0)
+            except (TypeError, ValueError):
+                return 0
+
+        ordered_items = sorted(items_map.values(), key=submitted_at, reverse=True)
+        items = []
+        for item in ordered_items:
+            portada_directa = item.get("portada_directa_url") or item.get("portada_fallback_str") or ""
+            if not str(portada_directa).startswith(("http://", "https://")):
+                portada_directa = ""
+            try:
+                bloques_count = int(item.get("bloques_count") or 0)
+            except (TypeError, ValueError):
+                bloques_count = 0
+            items.append({
+                "id": item["id"],
+                "proyecto_id": item["proyecto_id"],
+                "publicada": item["publicada"],
+                "estado": item["estado"],
+                "uid_creador": item.get("uid_creador") or "",
+                "email_creador": item.get("email_creador") or "",
+                "titulo": item.get("titulo") or "Sin título",
+                "sinopsis": item.get("sinopsis") or "",
+                "genero": item.get("genero") or "Cortometraje",
+                "duracion": item.get("duracion") or "",
+                "duracion_segundos": item.get("duracion_segundos") or 0,
+                "tipo_medio": item["tipo_medio"],
+                "audio_url": item.get("audio_url") or "",
+                "video_url": item["video_url"],
+                "video_source_url": item["video_source_url"],
+                "ad_track_url": item.get("ad_track_url") or "",
+                "tiene_ad_separada": bool(item.get("tiene_ad_separada")),
+                "portada_url": item["portada_url"],
+                "portada_preview_url": item.get("portada_preview_url") or "",
+                "portada_directa_url": portada_directa,
+                "custom_audio_url": item["custom_audio_url"],
+                "bloques_count": bloques_count,
+                "video_preservado": bool(item["video_source_url"]),
+                "bloques_ad_guardados": bloques_count,
+                "submitted_at": item.get("submitted_at") or 0,
+                "anio": item.get("anio") or datetime.now(timezone.utc).year
+            })
+        return jsonify({"status": "success", "items": items}), 200
     except PermissionError as pe:
         return jsonify({"status": "error", "message": str(pe)}), 401
     except Exception as e:

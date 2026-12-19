@@ -1070,6 +1070,10 @@
             loadUsersRealtime();
             loadPlatformConfig();
             loadCatalogoQueueRealtime();
+            loadAdminPerfilesCatalogo();
+            if (!window.adminCatalogQueueRefreshTimer) {
+                window.adminCatalogQueueRefreshTimer = window.setInterval(loadCatalogoQueueRealtime, 30000);
+            }
         });
 
         // Botón Iniciar Sesión con Google directo en admin
@@ -2299,30 +2303,7 @@
         }
 
         let catalogoItemsCache = new Map();
-
-        async function syncColaServidorAFirestoreAdmin() {
-            if (!auth.currentUser) return;
-            try {
-                const idToken = await auth.currentUser.getIdToken();
-                const r = await fetch(`${FLASK_API}/api/admin/catalogo/cola`, {
-                    headers: { 'Authorization': `Bearer ${idToken}` }
-                });
-                if (!r.ok) return;
-                const data = await r.json();
-                const items = Array.isArray(data.items) ? data.items : [];
-                for (const it of items) {
-                    if (!it.proyecto_id) continue;
-                    const ref = db.collection('catalogo_peliculas').doc(it.proyecto_id);
-                    const snap = await ref.get();
-                    if (!snap.exists || (it.estado === 'en_revision' && snap.data()?.estado !== 'publicada' && !snap.data()?.titulo)) {
-                        await ref.set({
-                            ...it,
-                            updatedAt: firebase.firestore.FieldValue.serverTimestamp()
-                        }, { merge: true });
-                    }
-                }
-            } catch (_) {}
-        }
+        let catalogoQueueLoading = false;
 
         async function loadAdminPerfilesCatalogo() {
             const gridEl = document.getElementById('admin-perfiles-grid');
@@ -2390,9 +2371,9 @@
             }
         };
 
-        function loadCatalogoQueueRealtime() {
-            syncColaServidorAFirestoreAdmin();
-            loadAdminPerfilesCatalogo();
+        async function loadCatalogoQueueRealtime() {
+            if (catalogoQueueLoading) return;
+            catalogoQueueLoading = true;
             const pendingListEl = document.getElementById('catalogo-pending-list');
             const publishedListEl = document.getElementById('catalogo-published-list');
             const tabBadge = document.getElementById('tab-queue-count-badge');
@@ -2400,18 +2381,27 @@
             const pendingSummary = document.getElementById('queue-pending-summary');
             const publishedCountEl = document.getElementById('catalogo-published-count');
 
-            db.collection('catalogo_peliculas').onSnapshot((snapshot) => {
+            try {
+                if (!auth.currentUser) throw new Error('La sesión de administrador expiró.');
+                const idToken = await auth.currentUser.getIdToken(true);
+                const response = await fetch(`${FLASK_API}/api/admin/catalogo/cola`, {
+                    headers: { 'Authorization': `Bearer ${idToken}` }
+                });
+                const data = await response.json().catch(() => ({}));
+                if (!response.ok) throw new Error(data.message || `Error cargando proyectos (${response.status}).`);
+
+                const items = Array.isArray(data.items) ? data.items : [];
                 const pendingItems = [];
                 const publishedItems = [];
                 catalogoItemsCache.clear();
 
-                snapshot.forEach(doc => {
-                    const d = doc.data() || {};
-                    const pid = d.proyecto_id || doc.id;
-                    const item = { id: doc.id, proyecto_id: pid, ...d };
+                items.forEach(itemData => {
+                    const pid = itemData.proyecto_id || itemData.id;
+                    if (!pid) return;
+                    const item = { ...itemData, id: pid, proyecto_id: pid };
                     catalogoItemsCache.set(pid, item);
 
-                    if (d.publicada === true) {
+                    if (item.publicada === true) {
                         publishedItems.push(item);
                     } else {
                         pendingItems.push(item);
@@ -2435,8 +2425,7 @@
                     const pid = escapeHtmlSafe(item.proyecto_id || item.id);
                     const titulo = escapeHtmlSafe(item.titulo || 'Sin título');
                     const email = escapeHtmlSafe(item.email_creador || item.uid_creador || 'Administrador');
-                    const uidCreador = escapeHtmlSafe(item.uid_creador || '');
-                    const hasEditorProject = Boolean(item.uid_creador && (item.video_source_url || item.bloques_count !== undefined));
+                    const hasEditorProject = Boolean(item.uid_creador);
                     const editorHref = hasEditorProject
                         ? `editor.html?project=${encodeURIComponent(item.proyecto_id || item.id)}&owner=${encodeURIComponent(item.uid_creador)}`
                         : '';
@@ -2462,6 +2451,7 @@
                                     <span>Usuario origen: <strong class="text-zinc-200 font-mono">${email}</strong></span>
                                     ${item.duracion ? `<span class="text-zinc-500">· ${escapeHtmlSafe(item.duracion)}</span>` : ''}
                                 </p>
+                                ${!isPublished ? `<p class="text-[11px] text-zinc-400">Video original vinculado y ${Number(item.bloques_ad_guardados ?? item.bloques_count ?? 0)} bloques de audiodescripción guardados.</p>` : ''}
                             </div>
 
                             <div class="flex flex-wrap items-center gap-2 shrink-0">
@@ -2469,7 +2459,7 @@
                                     <a href="${editorHref}"
                                         class="px-3.5 py-2 rounded-xl bg-surface-container hover:bg-white/10 border border-white/15 text-zinc-200 hover:text-white text-xs font-bold flex items-center gap-1.5 transition-all">
                                         <span class="material-symbols-outlined text-[16px] text-accent">movie_edit</span>
-                                        <span>Ver en el Editor</span>
+                                        <span>Abrir proyecto</span>
                                     </a>
                                 ` : ''}
 
@@ -2485,11 +2475,19 @@
                                         <span class="material-symbols-outlined text-[16px]">remove_circle</span>
                                         <span>Quitar de CineParaCiegos.com</span>
                                     </button>
+                                    <button type="button" onclick="window.eliminarAdminCatalogItem('${pid}', this)"
+                                        class="px-4 py-2 rounded-xl bg-red-950/80 hover:bg-red-900 border border-red-600/50 text-red-200 hover:text-white text-xs font-bold transition-all">
+                                        Eliminar proyecto
+                                    </button>
                                 ` : `
                                     <button type="button" onclick="window.openAdminCatalogForm('${pid}')"
                                         class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1.5 shadow-lg shadow-emerald-600/20 transition-all">
                                         <span class="material-symbols-outlined text-[17px]">add_circle</span>
-                                        <span>Agregar a CineParaCiegos.com</span>
+                                        <span>Aprobar / publicar</span>
+                                    </button>
+                                    <button type="button" onclick="window.eliminarAdminCatalogItem('${pid}', this)"
+                                        class="px-4 py-2 rounded-xl bg-red-950/80 hover:bg-red-900 border border-red-600/50 text-red-200 hover:text-white text-xs font-bold transition-all">
+                                        Eliminar proyecto
                                     </button>
                                 `}
                             </div>
@@ -2518,9 +2516,14 @@
                         publishedListEl.innerHTML = publishedItems.map(item => renderMinimalAdminRow(item, true)).join('');
                     }
                 }
-            }, (err) => {
-                console.error("[Cola Publicación Firestore Error]:", err);
-            });
+            } catch (error) {
+                console.error('[Cola Publicación Error]:', error);
+                if (pendingListEl) {
+                    pendingListEl.innerHTML = `<div class="p-6 text-center text-sm text-red-300">No se pudo cargar la cola de revisión: ${escapeHtmlSafe(error.message)}</div>`;
+                }
+            } finally {
+                catalogoQueueLoading = false;
+            }
         }
 
         // Modal de Formulario Guardado para Publicar/Actualizar en CineParaCiegos.com (Admin)
@@ -2591,11 +2594,45 @@
                 const data = await res.json().catch(() => ({}));
                 if (!res.ok) throw new Error(data.message || `Error (${res.status})`);
                 showToast(`"${nombre}" fue quitado de CineParaCiegos.com.`, 'info');
+                await loadCatalogoQueueRealtime();
             } catch (err) {
                 console.error('Error quitando del catálogo:', err);
                 showToast(err.message || 'No se pudo quitar del catálogo.', 'error');
                 btnEl.disabled = false;
                 btnEl.innerHTML = origHtml;
+            }
+        };
+
+        window.eliminarAdminCatalogItem = async function(projectId, btnEl) {
+            if (!auth.currentUser) return;
+            const item = catalogoItemsCache.get(projectId);
+            const nombre = item?.titulo || projectId;
+            if (!confirm(`¿Eliminar permanentemente "${nombre}" de CineParaCiegos.com? Se borrarán sus archivos y ficha del catálogo; el proyecto original del colaborador se conservará.`)) {
+                return;
+            }
+
+            const originalHtml = btnEl.innerHTML;
+            btnEl.disabled = true;
+            btnEl.textContent = 'Eliminando...';
+            try {
+                const idToken = await auth.currentUser.getIdToken(true);
+                const response = await fetch(`${FLASK_API}/api/admin/catalogo/${encodeURIComponent(projectId)}/quitar`, {
+                    method: 'POST',
+                    headers: {
+                        'Authorization': `Bearer ${idToken}`,
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({ eliminar_definitivo: true })
+                });
+                const data = await response.json().catch(() => ({}));
+                if (!response.ok) throw new Error(data.message || `Error (${response.status})`);
+                showToast(data.message || `"${nombre}" fue eliminado del catálogo.`, 'info');
+                await loadCatalogoQueueRealtime();
+            } catch (error) {
+                console.error('Error eliminando proyecto del catálogo:', error);
+                showToast(error.message || 'No se pudo eliminar el proyecto.', 'error');
+                btnEl.disabled = false;
+                btnEl.innerHTML = originalHtml;
             }
         };
 
@@ -2670,6 +2707,7 @@
 
                     window.closeAdminCatalogForm();
                     showToast(data.message || 'Publicado en CineParaCiegos.com con éxito.', 'success');
+                    await loadCatalogoQueueRealtime();
                 } catch (err) {
                     console.error('Error publicando en catálogo:', err);
                     showToast(err.message || 'Error al publicar en CineParaCiegos.com.', 'error');

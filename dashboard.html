@@ -2205,6 +2205,8 @@
 
             // --- SECCIÓN EN DASHBOARD DEL SUPERADMINISTRADOR: VIDEOS DE COLABORADORES Y CATÁLOGO ---
             const dashAdminCatalogCache = new Map();
+            let dashCatalogQueueLoading = false;
+            let dashCatalogRefreshTimer = null;
 
             function escapeHtmlDash(s) {
                 return String(s || '')
@@ -2215,67 +2217,51 @@
                     .replace(/'/g, '&#39;');
             }
 
-            async function syncColaServidorAFirestoreDash() {
-                if (!auth.currentUser) return;
-                try {
-                    const idToken = await auth.currentUser.getIdToken();
-                    const r = await fetch(`${FLASK_API}/api/admin/catalogo/cola`, {
-                        headers: { 'Authorization': `Bearer ${idToken}` }
-                    });
-                    if (!r.ok) return;
-                    const data = await r.json();
-                    const items = Array.isArray(data.items) ? data.items : [];
-                    for (const it of items) {
-                        if (!it.proyecto_id) continue;
-                        const ref = db.collection('catalogo_peliculas').doc(it.proyecto_id);
-                        const snap = await ref.get();
-                        if (!snap.exists || (it.estado === 'en_revision' && snap.data()?.estado !== 'publicada' && !snap.data()?.titulo)) {
-                            await ref.set({
-                                ...it,
-                                updatedAt: firebase.firestore.FieldValue.serverTimestamp()
-                            }, { merge: true });
-                        }
-                    }
-                } catch (_) {}
-            }
-
-            function loadAdminColaboradoresDashboard() {
+            async function loadAdminColaboradoresDashboard() {
                 const sec = document.getElementById('admin-colaboradores-section');
                 const listEl = document.getElementById('dash-admin-colab-list');
                 const countEl = document.getElementById('dash-admin-colab-count');
                 if (!sec || !listEl) return;
+                if (dashCatalogQueueLoading) return;
+                dashCatalogQueueLoading = true;
                 sec.classList.remove('hidden');
-                syncColaServidorAFirestoreDash();
+                if (!dashCatalogRefreshTimer) {
+                    dashCatalogRefreshTimer = window.setInterval(loadAdminColaboradoresDashboard, 30000);
+                }
+                try {
+                    if (!auth.currentUser) throw new Error('La sesión de administrador expiró.');
+                    const idToken = await auth.currentUser.getIdToken(true);
+                    const response = await fetch(`${FLASK_API}/api/admin/catalogo/cola`, {
+                        headers: { 'Authorization': `Bearer ${idToken}` }
+                    });
+                    const data = await response.json().catch(() => ({}));
+                    if (!response.ok) throw new Error(data.message || `Error cargando proyectos (${response.status}).`);
 
-                db.collection('catalogo_peliculas').onSnapshot((snap) => {
-                    const items = [];
+                    const items = Array.isArray(data.items) ? data.items : [];
                     dashAdminCatalogCache.clear();
-                    snap.forEach(doc => {
-                        const d = doc.data() || {};
-                        const pid = d.proyecto_id || doc.id;
-                        const item = { id: pid, proyecto_id: pid, ...d };
-                        dashAdminCatalogCache.set(pid, item);
-                        items.push(item);
+                    items.forEach(item => {
+                        const pid = item.proyecto_id || item.id;
+                        if (pid) dashAdminCatalogCache.set(pid, { ...item, id: pid, proyecto_id: pid });
                     });
 
                     if (countEl) {
-                        const pubCnt = items.filter(x => x.publicada === true).length;
+                        const pubCnt = items.filter(item => item.publicada === true).length;
                         countEl.textContent = `${items.length} obras (${pubCnt} en CineParaCiegos.com)`;
                     }
 
                     if (items.length === 0) {
-                        listEl.innerHTML = `<div class="p-6 rounded-2xl bg-white/[0.02] border border-white/5 text-center text-xs text-zinc-400">Aún no hay videos enviados por Colaboradores.</div>`;
+                        listEl.innerHTML = `<div class="p-6 rounded-2xl bg-white/[0.02] border border-white/5 text-center text-xs text-zinc-400">Aún no hay proyectos enviados por colaboradores.</div>`;
                         return;
                     }
 
-                    listEl.innerHTML = items.map(item => {
-                        const pid = escapeHtmlDash(item.proyecto_id || item.id);
+                    listEl.innerHTML = items.map(itemData => {
+                        const item = { ...itemData, proyecto_id: itemData.proyecto_id || itemData.id };
+                        const pid = escapeHtmlDash(item.proyecto_id);
                         const titulo = escapeHtmlDash(item.titulo || 'Sin título');
                         const email = escapeHtmlDash(item.email_creador || 'Administrador');
-                        const isPub = Boolean(item.publicada);
-                        const hasEditorProj = Boolean(item.uid_creador && (item.video_source_url || item.bloques_count !== undefined));
-                        const editorHref = hasEditorProj
-                            ? `editor.html?project=${encodeURIComponent(item.proyecto_id || item.id)}&owner=${encodeURIComponent(item.uid_creador)}`
+                        const isPub = item.publicada === true;
+                        const editorHref = item.uid_creador
+                            ? `editor.html?project=${encodeURIComponent(item.proyecto_id)}&owner=${encodeURIComponent(item.uid_creador)}`
                             : '';
 
                         return `
@@ -2292,12 +2278,13 @@
                                         Proveniente de: <strong class="text-zinc-200 font-mono">${email}</strong>
                                         ${item.duracion ? `<span class="text-zinc-500"> · ${escapeHtmlDash(item.duracion)}</span>` : ''}
                                     </p>
+                                    ${!isPub ? `<p class="text-[11px] text-zinc-400">Video original vinculado y ${Number(item.bloques_ad_guardados ?? item.bloques_count ?? 0)} bloques de audiodescripción guardados.</p>` : ''}
                                 </div>
                                 <div class="flex flex-wrap items-center gap-2 shrink-0">
                                     ${editorHref ? `
                                         <a href="${editorHref}" class="px-3 py-1.5 rounded-xl bg-surface-container hover:bg-white/10 border border-white/15 text-zinc-200 hover:text-white text-xs font-bold flex items-center gap-1.5 transition-all">
                                             <span class="material-symbols-outlined text-[15px] text-accent">movie_edit</span>
-                                            <span>Ver en el Editor</span>
+                                            <span>Abrir proyecto</span>
                                         </a>
                                     ` : ''}
                                     ${isPub ? `
@@ -2313,15 +2300,24 @@
                                     ` : `
                                         <button type="button" onclick="window.openAdminDashCatalogItem('${pid}')"
                                             class="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1 shadow-md transition-all">
-                                            <span class="material-symbols-outlined text-[15px]">add_circle</span>
-                                            <span>Agregar a CineParaCiegos.com</span>
+                                            <span class="material-symbols-outlined text-[15px]">fact_check</span>
+                                            <span>Aprobar / publicar</span>
                                         </button>
                                     `}
+                                    <button type="button" onclick="window.eliminarAdminDashCatalogItem('${pid}', this)"
+                                        class="px-3.5 py-1.5 rounded-xl bg-red-950/80 hover:bg-red-900 border border-red-600/50 text-red-200 hover:text-white text-xs font-bold transition-all">
+                                        Eliminar proyecto
+                                    </button>
                                 </div>
                             </div>
                         `;
                     }).join('');
-                });
+                } catch (error) {
+                    console.error('[Dashboard Cola Publicación Error]:', error);
+                    listEl.innerHTML = `<div class="p-6 text-center text-sm text-red-300">No se pudo cargar la cola de revisión: ${escapeHtmlDash(error.message)}</div>`;
+                } finally {
+                    dashCatalogQueueLoading = false;
+                }
             }
 
             window.openAdminDashCatalogItem = function(pid) {
@@ -2364,10 +2360,41 @@
                     const data = await res.json().catch(() => ({}));
                     if (!res.ok) throw new Error(data.message || `Error (${res.status})`);
                     showToast('Obra retirada de CineParaCiegos.com.', 'info');
+                    await loadAdminColaboradoresDashboard();
                 } catch (err) {
                     showToast(err.message || 'Error al quitar del catálogo.', 'error');
                     btnEl.disabled = false;
                     btnEl.innerHTML = orig;
+                }
+            };
+
+            window.eliminarAdminDashCatalogItem = async function(pid, btnEl) {
+                if (!auth.currentUser) return;
+                const item = dashAdminCatalogCache.get(pid);
+                const nombre = item?.titulo || pid;
+                if (!confirm(`¿Eliminar permanentemente "${nombre}" de CineParaCiegos.com? Se borrarán sus archivos y ficha del catálogo; el proyecto original del colaborador se conservará.`)) return;
+                const originalHtml = btnEl.innerHTML;
+                btnEl.disabled = true;
+                btnEl.textContent = 'Eliminando...';
+                try {
+                    const idToken = await auth.currentUser.getIdToken(true);
+                    const response = await fetch(`${FLASK_API}/api/admin/catalogo/${encodeURIComponent(pid)}/quitar`, {
+                        method: 'POST',
+                        headers: {
+                            'Authorization': `Bearer ${idToken}`,
+                            'Content-Type': 'application/json'
+                        },
+                        body: JSON.stringify({ eliminar_definitivo: true })
+                    });
+                    const data = await response.json().catch(() => ({}));
+                    if (!response.ok) throw new Error(data.message || `Error (${response.status})`);
+                    showToast(data.message || `"${nombre}" fue eliminado del catálogo.`, 'info');
+                    await loadAdminColaboradoresDashboard();
+                } catch (error) {
+                    console.error('Error eliminando proyecto del catálogo:', error);
+                    showToast(error.message || 'No se pudo eliminar el proyecto.', 'error');
+                    btnEl.disabled = false;
+                    btnEl.innerHTML = originalHtml;
                 }
             };
 
@@ -2582,6 +2609,7 @@
                     }
                     closeDashboardPublishModal();
                     showToast(resData.message || (isSuper ? '¡Película publicada en CineParaCiegos!' : '¡Película enviada a revisión correctamente!'), 'success');
+                    if (isSuper) await loadAdminColaboradoresDashboard();
                 } catch (err) {
                     console.error('[Dashboard Publish Error]:', err);
                     showToast(err.message || 'No se pudo completar el envío.', 'error');
