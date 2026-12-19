@@ -2267,6 +2267,7 @@
                         const email = escapeHtmlDash(item.email_creador || 'Administrador');
                         const isPub = item.publicada === true;
                         const isShared = item.admin_compartido === true;
+                        const needsRecovery = isShared || (item.administrador_controla === true && item.estado === 'en_revision');
                         const editorHref = item.uid_creador
                             ? `editor.html?project=${encodeURIComponent(item.proyecto_id)}&owner=${encodeURIComponent(item.uid_creador)}`
                             : '';
@@ -2297,7 +2298,7 @@
                                         <button type="button" onclick="window.compartirAdminDashCatalogItem('${pid}', this)"
                                             class="px-3 py-1.5 rounded-xl bg-surface-container hover:bg-white/10 border border-white/15 text-zinc-200 hover:text-white text-xs font-bold flex items-center gap-1.5 transition-all">
                                             <span class="material-symbols-outlined text-[15px] text-accent">ios_share</span>
-                                            <span>${isShared ? 'Recuperar' : 'Compartir'}</span>
+                                            <span>${needsRecovery ? 'Recuperar' : 'Compartir'}</span>
                                         </button>
                                     ` : ''}
                                     ${isPub ? `
@@ -2362,7 +2363,7 @@
                 btnEl.disabled = true;
                 try {
                     let requestBody;
-                    if (item.admin_compartido === true) {
+                    if (item.admin_compartido === true || (item.administrador_controla === true && item.estado === 'en_revision')) {
                         if (!confirm(`¿Recuperar "${item.titulo || pid}" al dashboard del administrador? Se traerán los cambios actuales aunque el colaborador lo haya enviado de nuevo a revisión.`)) return;
                         requestBody = { action: 'recover' };
                         btnEl.textContent = 'Recuperando...';

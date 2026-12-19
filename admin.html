@@ -2426,6 +2426,7 @@
                     const titulo = escapeHtmlSafe(item.titulo || 'Sin título');
                     const email = escapeHtmlSafe(item.email_creador || item.uid_creador || 'Administrador');
                     const isShared = item.admin_compartido === true;
+                    const needsRecovery = isShared || (item.administrador_controla === true && item.estado === 'en_revision');
                     const hasEditorProject = Boolean(item.uid_creador);
                     const editorHref = hasEditorProject
                         ? `editor.html?project=${encodeURIComponent(item.proyecto_id || item.id)}&owner=${encodeURIComponent(item.uid_creador)}`
@@ -2466,7 +2467,7 @@
                                     <button type="button" onclick="window.compartirAdminCatalogItem('${pid}', this)"
                                         class="px-3.5 py-2 rounded-xl bg-surface-container hover:bg-white/10 border border-white/15 text-zinc-200 hover:text-white text-xs font-bold flex items-center gap-1.5 transition-all">
                                         <span class="material-symbols-outlined text-[16px] text-accent">ios_share</span>
-                                        <span>${isShared ? 'Recuperar' : 'Compartir'}</span>
+                                        <span>${needsRecovery ? 'Recuperar' : 'Compartir'}</span>
                                     </button>
                                 ` : ''}
                                 ${isPublished ? `
@@ -2573,7 +2574,7 @@
             btnEl.disabled = true;
             try {
                 let requestBody;
-                if (item.admin_compartido === true) {
+                if (item.admin_compartido === true || (item.administrador_controla === true && item.estado === 'en_revision')) {
                     if (!confirm(`¿Recuperar "${item.titulo || projectId}" al dashboard del administrador? Se traerán los cambios actuales aunque el colaborador lo haya enviado de nuevo a revisión.`)) return;
                     requestBody = { action: 'recover' };
                     btnEl.textContent = 'Recuperando...';

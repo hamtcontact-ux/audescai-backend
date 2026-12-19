@@ -4344,15 +4344,20 @@ def api_admin_transferir_catalogo(project_id):
         is_shared = bool(project_meta.get("admin_compartido"))
 
         if action == "recover":
-            if not is_shared:
-                return jsonify({"status": "error", "message": "Este proyecto no figura como compartido por el administrador."}), 409
-            source_uid = str(project_meta.get("admin_compartido_uid") or "").strip()
-            recipient_uid = str(
-                project_meta.get("admin_compartido_por_uid") or auth_info["uid"]
-            ).strip()
-            recipient_email = str(
-                project_meta.get("admin_compartido_por_email") or auth_info["email"]
-            ).strip()
+            if is_shared:
+                source_uid = str(project_meta.get("admin_compartido_uid") or "").strip()
+                recipient_uid = str(
+                    project_meta.get("admin_compartido_por_uid") or auth_info["uid"]
+                ).strip()
+                recipient_email = str(
+                    project_meta.get("admin_compartido_por_email") or auth_info["email"]
+                ).strip()
+            elif project_meta.get("administrador_controla") is True:
+                source_uid = str(project_meta.get("uid_creador") or "").strip()
+                recipient_uid = str(auth_info["uid"]).strip()
+                recipient_email = str(auth_info["email"]).strip()
+            else:
+                return jsonify({"status": "error", "message": "El proyecto no está compartido ni bajo control del administrador."}), 409
             if not source_uid or "/" in source_uid or not recipient_uid or "/" in recipient_uid:
                 return jsonify({"status": "error", "message": "No se pudo identificar al propietario actual o al administrador del proyecto compartido."}), 400
         else:
@@ -4491,9 +4496,9 @@ def api_admin_transferir_catalogo(project_id):
                 "fields": {
                     field_name: _py_to_firestore_val(value)
                     for field_name, value in catalog_update_data.items()
-                },
-                "updateMask": {"fieldPaths": list(catalog_update_data.keys())}
+                }
             },
+            "updateMask": {"fieldPaths": list(catalog_update_data.keys())},
             "currentDocument": {"exists": catalog_exists}
         }
         source_delete_writes = []
