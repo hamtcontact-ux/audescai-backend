@@ -6,7 +6,6 @@
 
 # --- Archivos del Frontend (Evita plagio visual) ---
 *.html
-!viewer.html
 *.css
 *.js
 # Archivos principales de la app: sí se versionan para mantener GitHub actualizado

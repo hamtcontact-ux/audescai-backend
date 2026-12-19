@@ -1105,7 +1105,7 @@
             <form id="publish-review-form" class="p-5 space-y-4 overflow-y-auto text-xs">
                 <div id="publish-current-status-banner" class="hidden p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs flex items-center gap-2">
                     <span class="material-symbols-outlined text-[18px] shrink-0">hourglass_top</span>
-                    <span id="publish-current-status-text">Este proyecto ya se encuentra en revisión. Puedes actualizar sus datos si lo necesitas.</span>
+                    <span id="publish-current-status-text">Este proyecto está en revisión y no puede editarse hasta que el administrador lo apruebe o rechace.</span>
                 </div>
 
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1156,10 +1156,6 @@
                             <span><strong>Video (.MP4 + Control AD)</strong><br><span class="text-[10px] text-zinc-400">AD activada por defecto y botón para activarla/desactivarla</span></span>
                         </label>
                     </div>
-                </div>
-
-                <div id="editor-colab-project-note" class="p-3 rounded-xl bg-cyan-500/10 border border-cyan-500/25 text-[11px] text-cyan-200 leading-relaxed">
-                    Se enviará a revisión <strong>este proyecto completo</strong> (con su video y sus bloques de audiodescripción sincronizados) junto con la información de este formulario.
                 </div>
 
                 <div class="p-3.5 rounded-xl bg-white/[0.03] border border-dashed border-white/15 space-y-2">
@@ -1638,6 +1634,12 @@
                     const projDoc = await db.collection('usuarios').doc(uid).collection('proyectos').doc(id_proyecto).get();
                     if (projDoc.exists) {
                         const projData = projDoc.data();
+                        if (currentEditorUserRole !== 'admin' &&
+                            (projData.administrador_controla === true || projData.estado_publicacion === 'en_revision')) {
+                            showToast('El proyecto está en revisión. Volverás a tu dashboard.', 'warn');
+                            window.location.replace('dashboard.html');
+                            return;
+                        }
                         window._currentProjectMeta = projData;
                         document.querySelector('header h1').textContent = projData.name || 'Proyecto sin nombre';
                         if (typeof window._syncPublishButtonUI === 'function') {
@@ -3946,12 +3948,12 @@
                 }
                 const isSuper = currentEditorUserRole === 'admin';
                 const meta = window._currentProjectMeta || {};
-                if (!isSuper && (meta.administrador_controla === true || ['en_revision', 'publicada'].includes(estadoPub))) {
+                if (!isSuper && (meta.administrador_controla === true || estadoPub === 'en_revision')) {
                     openPublishBtn.className = 'hidden';
                     return;
                 }
                 if (estadoPub === 'publicada') {
-                    publishBtnLabel.textContent = isSuper ? 'Editar en CineParaCiegos' : 'Publicado en Catálogo';
+                    publishBtnLabel.textContent = isSuper ? 'Editar en CineParaCiegos' : 'Aprobado';
                     publishBtnIcon.textContent = 'verified';
                     openPublishBtn.className = 'hidden sm:flex px-3.5 py-1.5 rounded-md bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-400 font-semibold text-xs sm:text-sm transition-colors items-center gap-1.5 shadow-sm';
                 } else if (estadoPub === 'en_revision') {
@@ -3982,7 +3984,7 @@
                 }
 
                 const meta = window._currentProjectMeta || {};
-                if (!isSuper && (meta.administrador_controla === true || ['en_revision', 'publicada'].includes(meta.estado_publicacion))) {
+                if (!isSuper && (meta.administrador_controla === true || meta.estado_publicacion === 'en_revision')) {
                     showToast('Este proyecto ya está bajo control del administrador y no admite cambios del colaborador.', 'warn');
                     return;
                 }
@@ -4022,7 +4024,6 @@
                 if (isSuper) {
                     adminFmtBox?.classList.remove('hidden');
                     document.getElementById('editor-pub-audio-box')?.classList.remove('hidden');
-                    document.getElementById('editor-colab-project-note')?.classList.add('hidden');
                     rightsBox?.classList.add('hidden');
                     if (rightsChk) rightsChk.required = false;
                     if (audioFileInp) audioFileInp.accept = '.mp3,.wav,.mp4,audio/mpeg,audio/wav,video/mp4';
@@ -4034,7 +4035,6 @@
                 } else {
                     adminFmtBox?.classList.add('hidden');
                     document.getElementById('editor-pub-audio-box')?.classList.add('hidden');
-                    document.getElementById('editor-colab-project-note')?.classList.remove('hidden');
                     rightsBox?.classList.remove('hidden');
                     if (rightsChk) {
                         rightsChk.required = true;
@@ -4054,10 +4054,15 @@
                     if (meta.estado_publicacion === 'en_revision') {
                         publishStatusText.textContent = isSuper
                             ? 'Película lista para publicar en CineParaCiegos.com.'
-                            : 'Esta película ya se encuentra en revisión. Puedes actualizar sus datos si lo deseas.';
+                            : 'Esta película está en revisión. La edición se habilitará cuando el administrador la apruebe o rechace.';
                         publishStatusBanner.classList.remove('hidden');
                     } else if (meta.estado_publicacion === 'publicada') {
-                        publishStatusText.textContent = 'Esta obra ya se encuentra publicada en CineParaCiegos.com.';
+                        publishStatusText.textContent = isSuper
+                            ? 'Esta obra ya se encuentra publicada en CineParaCiegos.com.'
+                            : 'Aprobado: esta obra está publicada y puedes seguir editando tu proyecto.';
+                        publishStatusBanner.classList.remove('hidden');
+                    } else if (meta.estado_publicacion === 'rechazada') {
+                        publishStatusText.textContent = 'Rechazado: puedes editar el proyecto y volver a enviarlo a revisión.';
                         publishStatusBanner.classList.remove('hidden');
                     } else {
                         publishStatusBanner.classList.add('hidden');
@@ -4203,6 +4208,9 @@
                     window._syncPublishButtonUI(nextEst);
                     closePublishReviewModal();
                     showToast(resData.message || (isSuper ? '¡Película publicada en CineParaCiegos!' : '¡Película enviada a revisión correctamente!'), 'success');
+                    if (!isSuper) {
+                        window.setTimeout(() => window.location.assign('dashboard.html'), 700);
+                    }
                 } catch (err) {
                     console.error('[Publicación Error]:', err);
                     showToast(err.message || 'No se pudo procesar la publicación.', 'error');

@@ -2453,7 +2453,6 @@
                                 </p>
                                 ${item.administrador_controla ? `<p class="text-[11px] text-amber-300">Proyecto bajo control del administrador.</p>` : ''}
                                 ${!isPublished ? `<p class="text-[11px] text-zinc-400">Video original vinculado y ${Number(item.bloques_ad_guardados ?? item.bloques_count ?? 0)} bloques de audiodescripción guardados.</p>` : ''}
-                                ${item.lector_email ? `<p class="text-[11px] text-accent">Acceso de solo lectura: ${escapeHtmlSafe(item.lector_email)}</p>` : ''}
                             </div>
 
                             <div class="flex flex-wrap items-center gap-2 shrink-0">
@@ -2464,13 +2463,6 @@
                                         <span>Abrir proyecto</span>
                                     </a>
                                 ` : ''}
-                                ${item.uid_creador ? `
-                                    <button type="button" onclick="window.asignarAdminCatalogItem('${pid}')"
-                                        class="px-3 py-2 rounded-xl bg-accent/15 hover:bg-accent/25 border border-accent/30 text-accent text-xs font-bold transition-all">
-                                        ${item.lector_email ? 'Cambiar lector' : 'Asignar solo lectura'}
-                                    </button>
-                                ` : ''}
-
                                 ${isPublished ? `
                                     <button type="button" onclick="window.openAdminCatalogForm('${pid}')"
                                         class="px-3 py-2 rounded-xl bg-surface-container hover:bg-white/10 border border-white/10 text-zinc-300 hover:text-white text-xs font-semibold flex items-center gap-1 transition-all"
@@ -2483,19 +2475,15 @@
                                         <span class="material-symbols-outlined text-[16px]">remove_circle</span>
                                         <span>Quitar de CineParaCiegos.com</span>
                                     </button>
-                                    <button type="button" onclick="window.eliminarAdminCatalogItem('${pid}', this)"
-                                        class="px-4 py-2 rounded-xl bg-red-950/80 hover:bg-red-900 border border-red-600/50 text-red-200 hover:text-white text-xs font-bold transition-all">
-                                        Eliminar proyecto
-                                    </button>
                                 ` : `
                                     <button type="button" onclick="window.openAdminCatalogForm('${pid}')"
                                         class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1.5 shadow-lg shadow-emerald-600/20 transition-all">
                                         <span class="material-symbols-outlined text-[17px]">add_circle</span>
                                         <span>Aprobar / publicar</span>
                                     </button>
-                                    <button type="button" onclick="window.eliminarAdminCatalogItem('${pid}', this)"
-                                        class="px-4 py-2 rounded-xl bg-red-950/80 hover:bg-red-900 border border-red-600/50 text-red-200 hover:text-white text-xs font-bold transition-all">
-                                        Eliminar proyecto
+                                    <button type="button" onclick="window.rechazarAdminCatalogItem('${pid}', this)"
+                                        class="px-4 py-2 rounded-xl bg-red-950/60 hover:bg-red-900/70 border border-red-700/40 text-red-300 hover:text-white text-xs font-bold transition-all">
+                                        Rechazar
                                     </button>
                                 `}
                             </div>
@@ -2570,32 +2558,37 @@
             }, 20);
         };
 
-        window.asignarAdminCatalogItem = async function(projectId) {
+        window.rechazarAdminCatalogItem = async function(projectId, btnEl) {
             if (!auth.currentUser) return;
             const item = catalogoItemsCache.get(projectId);
             if (!item) return;
-            const email = prompt('Correo de la cuenta AudescAI que tendrá acceso de solo lectura:', item.lector_email || '');
-            if (email === null || !email.trim()) return;
-            if (item.lector_email && item.lector_email.toLowerCase() !== email.trim().toLowerCase() &&
-                !confirm(`El acceso actual de ${item.lector_email} será reemplazado. ¿Continuar?`)) return;
+            const nombre = item.titulo || projectId;
+            if (!confirm(`¿Rechazar "${nombre}"? El colaborador recuperará la posibilidad de editarlo.`)) return;
+            const motivo = prompt('Motivo del rechazo (opcional):', '');
+            if (motivo === null) return;
 
+            const originalHtml = btnEl.innerHTML;
+            btnEl.disabled = true;
+            btnEl.textContent = 'Rechazando...';
             try {
                 const idToken = await auth.currentUser.getIdToken(true);
-                const response = await fetch(`${FLASK_API}/api/admin/catalogo/${encodeURIComponent(projectId)}/compartir`, {
+                const response = await fetch(`${FLASK_API}/api/admin/catalogo/${encodeURIComponent(projectId)}/rechazar`, {
                     method: 'POST',
                     headers: {
                         'Authorization': `Bearer ${idToken}`,
                         'Content-Type': 'application/json'
                     },
-                    body: JSON.stringify({ email })
+                    body: JSON.stringify({ motivo })
                 });
                 const data = await response.json().catch(() => ({}));
                 if (!response.ok) throw new Error(data.message || `Error (${response.status})`);
-                showToast(data.message || 'Proyecto asignado en modo solo lectura.', 'success');
+                showToast(data.message || 'Proyecto rechazado; el colaborador ya puede editarlo.', 'success');
                 await loadCatalogoQueueRealtime();
             } catch (error) {
-                console.error('Error asignando proyecto en modo solo lectura:', error);
-                showToast(error.message || 'No se pudo asignar el proyecto.', 'error');
+                console.error('Error rechazando proyecto:', error);
+                showToast(error.message || 'No se pudo rechazar el proyecto.', 'error');
+                btnEl.disabled = false;
+                btnEl.innerHTML = originalHtml;
             }
         };
 
@@ -2637,39 +2630,6 @@
                 showToast(err.message || 'No se pudo quitar del catálogo.', 'error');
                 btnEl.disabled = false;
                 btnEl.innerHTML = origHtml;
-            }
-        };
-
-        window.eliminarAdminCatalogItem = async function(projectId, btnEl) {
-            if (!auth.currentUser) return;
-            const item = catalogoItemsCache.get(projectId);
-            const nombre = item?.titulo || projectId;
-            if (!confirm(`¿Eliminar permanentemente "${nombre}" de CineParaCiegos.com? Se borrarán sus archivos y ficha del catálogo; el proyecto original del colaborador se conservará.`)) {
-                return;
-            }
-
-            const originalHtml = btnEl.innerHTML;
-            btnEl.disabled = true;
-            btnEl.textContent = 'Eliminando...';
-            try {
-                const idToken = await auth.currentUser.getIdToken(true);
-                const response = await fetch(`${FLASK_API}/api/admin/catalogo/${encodeURIComponent(projectId)}/quitar`, {
-                    method: 'POST',
-                    headers: {
-                        'Authorization': `Bearer ${idToken}`,
-                        'Content-Type': 'application/json'
-                    },
-                    body: JSON.stringify({ eliminar_definitivo: true })
-                });
-                const data = await response.json().catch(() => ({}));
-                if (!response.ok) throw new Error(data.message || `Error (${response.status})`);
-                showToast(data.message || `"${nombre}" fue eliminado del catálogo.`, 'info');
-                await loadCatalogoQueueRealtime();
-            } catch (error) {
-                console.error('Error eliminando proyecto del catálogo:', error);
-                showToast(error.message || 'No se pudo eliminar el proyecto.', 'error');
-                btnEl.disabled = false;
-                btnEl.innerHTML = originalHtml;
             }
         };
 

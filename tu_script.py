@@ -3474,7 +3474,7 @@ def api_solicitar_publicacion(project_id):
         proj_owner_field = str(existing_proj.get("uid") or existing_proj.get("owner_uid") or "").strip()
         if not is_super and (
             existing_proj.get("administrador_controla") is True or
-            existing_proj.get("estado_publicacion") in ("en_revision", "publicada")
+            existing_proj.get("estado_publicacion") == "en_revision"
         ):
             return jsonify({
                 "status": "error",
@@ -3688,94 +3688,6 @@ def api_solicitar_publicacion(project_id):
         return jsonify({"status": "error", "message": "No se pudo enviar la película a revisión en este momento. Inténtalo de nuevo."}), 500
 
 
-@app.route('/api/admin/catalogo/<project_id>/compartir', methods=['POST', 'OPTIONS'])
-def api_admin_compartir_catalogo(project_id):
-    """Asigna un proyecto administrado a una cuenta Firebase con permiso exclusivo de lectura."""
-    if request.method == 'OPTIONS':
-        resp = Response()
-        resp.headers['Access-Control-Allow-Origin'] = '*'
-        resp.headers['Access-Control-Allow-Methods'] = 'POST, OPTIONS'
-        resp.headers['Access-Control-Allow-Headers'] = '*'
-        return resp
-
-    try:
-        auth_info = verificar_token_firebase_request()
-        if auth_info["email"] != ADMIN_EMAIL:
-            return jsonify({"status": "error", "message": "No tienes permisos para asignar proyectos."}), 403
-
-        body = (request.json if request.is_json else {}) or {}
-        recipient_email = str(body.get("email") or "").strip().lower()
-        if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", recipient_email):
-            return jsonify({"status": "error", "message": "Introduce un correo electrónico válido."}), 400
-        if recipient_email == ADMIN_EMAIL:
-            return jsonify({"status": "error", "message": "El administrador ya tiene acceso a este proyecto."}), 400
-
-        try:
-            safe_pid = _sanitizar_project_id(project_id)
-        except ValueError as invalid_id:
-            return jsonify({"status": "error", "message": str(invalid_id)}), 400
-        _asegurar_credenciales_admin_sdk()
-        catalog_doc = firestore_get_doc(f"catalogo_peliculas/{safe_pid}") or {}
-        creator_uid = str(catalog_doc.get("uid_creador") or "").strip()
-        if not creator_uid:
-            return jsonify({"status": "error", "message": "No se encontró el proyecto original para asignar."}), 404
-        if not firestore_get_doc(f"usuarios/{creator_uid}/proyectos/{safe_pid}"):
-            return jsonify({"status": "error", "message": "El proyecto original ya no está disponible."}), 404
-
-        try:
-            recipient = fb_auth.get_user_by_email(recipient_email, app=_FIREBASE_PRIVILEGED_APP)
-        except fb_auth.UserNotFoundError:
-            return jsonify({"status": "error", "message": "No existe una cuenta de AudescAI con ese correo."}), 404
-        if recipient.disabled:
-            return jsonify({"status": "error", "message": "La cuenta de destino está deshabilitada."}), 400
-
-        old_viewer_uid = str(catalog_doc.get("lector_uid") or "").strip()
-        firestore_admin_upsert_doc(
-            f"usuarios/{creator_uid}/proyectos/{safe_pid}",
-            {"administrador_controla": True}
-        )
-        share_doc = {
-            "proyecto_id": safe_pid,
-            "owner_uid": creator_uid,
-            "titulo": catalog_doc.get("titulo") or "Proyecto compartido",
-            "shared_by_email": ADMIN_EMAIL,
-            "recipient_email": recipient_email,
-            "access": "read",
-            "shared_by": auth_info["uid"],
-            "createdAt": "__SERVER_TIMESTAMP__"
-        }
-        firestore_admin_upsert_doc(
-            f"usuarios/{recipient.uid}/proyectos_compartidos/{safe_pid}",
-            share_doc
-        )
-
-        if old_viewer_uid and old_viewer_uid != recipient.uid:
-            firestore_delete_doc(f"usuarios/{old_viewer_uid}/proyectos_compartidos/{safe_pid}")
-
-        firestore_admin_upsert_doc(
-            f"catalogo_peliculas/{safe_pid}",
-            {
-                "administrador_controla": True,
-                "lector_uid": recipient.uid,
-                "lector_email": recipient_email,
-                "updatedAt": "__SERVER_TIMESTAMP__"
-            }
-        )
-        return jsonify({
-            "status": "success",
-            "message": f"Proyecto asignado a {recipient_email} con acceso de solo lectura.",
-            "proyecto_id": safe_pid,
-            "lector_email": recipient_email
-        }), 200
-    except PermissionError as pe:
-        return jsonify({"status": "error", "message": str(pe)}), 401
-    except ServiceAccountNotConfiguredError as sa_err:
-        return jsonify({"status": "error", "message": str(sa_err)}), 503
-    except Exception as e:
-        traceback.print_exc()
-        return jsonify({"status": "error", "message": f"No se pudo asignar el proyecto: {str(e)}"}), 500
-
-
 def _resolver_insumos_proyecto_catalogo(safe_pid, admin_token, override_uid_creador=""):
     """Recupera metadatos, video_url, bloques, audio personalizado y portada desde /app/catalogo o Firestore."""
     meta = _leer_meta_catalogo(safe_pid)
@@ -3937,6 +3849,12 @@ def api_admin_aprobar_catalogo(project_id):
             portada_url_input = str(body.get("portada_url") or "").strip()
             media_url_input = str(body.get("media_url") or body.get("audio_url") or "").strip()
 
+        if insumos["uid_creador"] and not firestore_get_doc(
+            f"usuarios/{insumos['uid_creador']}/proyectos/{safe_pid}",
+            bearer_token=auth_info["raw_token"]
+        ):
+            return jsonify({"status": "error", "message": "El colaborador eliminó este proyecto; ya no se puede aprobar ni publicar."}), 404
+
         if not titulo or not sinopsis:
             return jsonify({"status": "error", "message": "El título y la sinopsis accesible son obligatorios."}), 400
 
@@ -4082,6 +4000,7 @@ def api_admin_aprobar_catalogo(project_id):
             "proyecto_id": safe_pid,
             "publicada": True,
             "estado": "publicada",
+            "administrador_controla": False,
             "tipo_medio": tipo_medio,
             "uid_creador": uid_creador_eff,
             "email_creador": email_creador_eff,
@@ -4105,40 +4024,40 @@ def api_admin_aprobar_catalogo(project_id):
             "fecha_publicacion": "__SERVER_TIMESTAMP__",
             "updatedAt": "__SERVER_TIMESTAMP__"
         }
+
+        # 4. Actualizar estado_publicacion y formulario guardado en el proyecto original del creador
+        if uid_creador_eff:
+            firestore_upsert_doc(
+                f"usuarios/{uid_creador_eff}/proyectos/{safe_pid}",
+                {
+                    "estado_publicacion": "publicada",
+                    "administrador_controla": False,
+                    "tipo_medio_publicado": tipo_medio,
+                    "titulo_publicacion": titulo,
+                    "sinopsis_publicacion": sinopsis,
+                    "genero_publicacion": genero,
+                    "duracion_publicacion": duracion,
+                    "duracion_segundos": duracion_seg_real,
+                    "audio_catalogo_url": audio_url_final,
+                    "video_catalogo_url": video_url_final,
+                    "portada_catalogo_url": portada_url,
+                    "fecha_publicacion": "__SERVER_TIMESTAMP__"
+                },
+                bearer_token=auth_info["raw_token"]
+            )
+
         firestore_upsert_doc(
             f"catalogo_peliculas/{safe_pid}",
             update_catalogo,
             bearer_token=auth_info["raw_token"]
         )
 
-        # 4. Actualizar estado_publicacion y formulario guardado en el proyecto original del creador
-        if uid_creador_eff:
-            try:
-                firestore_upsert_doc(
-                    f"usuarios/{uid_creador_eff}/proyectos/{safe_pid}",
-                    {
-                        "estado_publicacion": "publicada",
-                        "tipo_medio_publicado": tipo_medio,
-                        "titulo_publicacion": titulo,
-                        "sinopsis_publicacion": sinopsis,
-                        "genero_publicacion": genero,
-                        "duracion_publicacion": duracion,
-                        "duracion_segundos": duracion_seg_real,
-                        "audio_catalogo_url": audio_url_final,
-                        "video_catalogo_url": video_url_final,
-                        "portada_catalogo_url": portada_url,
-                        "fecha_publicacion": "__SERVER_TIMESTAMP__"
-                    },
-                    bearer_token=auth_info["raw_token"]
-                )
-            except Exception as e_up_user:
-                print(f"[Aprobar Catálogo Warning] No se pudo actualizar proyecto del creador: {e_up_user}", flush=True)
-
         meta = _leer_meta_catalogo(safe_pid)
         meta.update({
             "proyecto_id": safe_pid,
             "uid_creador": uid_creador_eff,
             "email_creador": email_creador_eff,
+            "administrador_controla": False,
             "titulo": titulo,
             "sinopsis": sinopsis,
             "genero": genero,
@@ -4184,9 +4103,7 @@ def api_admin_aprobar_catalogo(project_id):
 @app.route('/api/admin/catalogo/<project_id>/quitar', methods=['POST', 'OPTIONS'])
 def api_admin_quitar_catalogo(project_id):
     """
-    Quita una obra del catálogo público de CineParaCiegos.com (exclusivo Superadmin).
-    Si eliminar_definitivo == True, borra el registro y archivos del catálogo;
-    de lo contrario la marca con publicada=False, estado='retirada' conservando su formulario por si desea volver a agregarla.
+    Retira una obra del catálogo público sin borrar el proyecto original del colaborador.
     """
     if request.method == 'OPTIONS':
         resp = Response()
@@ -4203,50 +4120,19 @@ def api_admin_quitar_catalogo(project_id):
         safe_pid = _sanitizar_project_id(project_id)
         body = (request.json if request.is_json else {}) or {}
         eliminar_definitivo = bool(body.get("eliminar_definitivo", False))
-        insumos = _resolver_insumos_proyecto_catalogo(safe_pid, auth_info["raw_token"])
-
         if eliminar_definitivo:
-            catalog_doc = firestore_get_doc(f"catalogo_peliculas/{safe_pid}", bearer_token=auth_info["raw_token"]) or {}
-            viewer_uid = str(catalog_doc.get("lector_uid") or "").strip()
-            if viewer_uid:
-                firestore_delete_doc(
-                    f"usuarios/{viewer_uid}/proyectos_compartidos/{safe_pid}",
-                    bearer_token=auth_info["raw_token"]
-                )
-            for ext in (".mp3", ".mp4", "_video_orig.mp4", "_ad_track.mp3", ".webp", "_preview.mp3", "_preview.webp", "_custom_ad.mp3"):
-                fp = os.path.join(CATALOGO_DIR, f"{safe_pid}{ext}")
-                if os.path.exists(fp):
-                    try:
-                        os.remove(fp)
-                    except Exception:
-                        pass
-            meta_p = _ruta_meta_catalogo(safe_pid)
-            if os.path.exists(meta_p):
-                try:
-                    os.remove(meta_p)
-                except Exception:
-                    pass
-            try:
-                redis_client.hdel("catalogo:pending_meta", safe_pid)
-            except Exception as redis_error:
-                print(f"[Eliminar Catálogo Warning] No se pudo limpiar Redis para {safe_pid}: {redis_error}", flush=True)
-            firestore_delete_doc(f"catalogo_peliculas/{safe_pid}", bearer_token=auth_info["raw_token"])
-            if insumos["uid_creador"]:
-                try:
-                    firestore_upsert_doc(
-                        f"usuarios/{insumos['uid_creador']}/proyectos/{safe_pid}",
-                        {"estado_publicacion": "no_publicada"},
-                        bearer_token=auth_info["raw_token"]
-                    )
-                except Exception:
-                    pass
-            return jsonify({"status": "success", "message": "Obra eliminada definitivamente del catálogo.", "proyecto_id": safe_pid}), 200
+            return jsonify({
+                "status": "error",
+                "message": "El proyecto solo puede eliminarse desde el dashboard de su colaborador."
+            }), 400
+        insumos = _resolver_insumos_proyecto_catalogo(safe_pid, auth_info["raw_token"])
 
         firestore_upsert_doc(
             f"catalogo_peliculas/{safe_pid}",
             {
                 "publicada": False,
                 "estado": "retirada",
+                "administrador_controla": False,
                 "updatedAt": "__SERVER_TIMESTAMP__"
             },
             bearer_token=auth_info["raw_token"]
@@ -4256,15 +4142,17 @@ def api_admin_quitar_catalogo(project_id):
             try:
                 firestore_upsert_doc(
                     f"usuarios/{insumos['uid_creador']}/proyectos/{safe_pid}",
-                    {"estado_publicacion": "retirada"},
+                    {"estado_publicacion": "retirada", "administrador_controla": False},
                     bearer_token=auth_info["raw_token"]
                 )
-            except Exception:
-                pass
+            except Exception as e_up_user:
+                traceback.print_exc()
+                return jsonify({"status": "error", "message": f"Se retiró del catálogo, pero no se pudo liberar el proyecto del colaborador: {e_up_user}"}), 500
 
         meta = _leer_meta_catalogo(safe_pid)
         if meta:
             meta["estado"] = "retirada"
+            meta["administrador_controla"] = False
             _guardar_meta_catalogo(safe_pid, meta)
         try:
             redis_client.hdel("catalogo:pending_meta", safe_pid)
@@ -4302,6 +4190,11 @@ def api_admin_rechazar_catalogo(project_id):
         body = (request.json if request.is_json else {}) or {}
         motivo = str(body.get("motivo") or "No cumple los criterios de publicación.").strip()
         insumos = _resolver_insumos_proyecto_catalogo(safe_pid, auth_info["raw_token"])
+        if insumos["uid_creador"] and not firestore_get_doc(
+            f"usuarios/{insumos['uid_creador']}/proyectos/{safe_pid}",
+            bearer_token=auth_info["raw_token"]
+        ):
+            return jsonify({"status": "error", "message": "El colaborador eliminó este proyecto; ya no se puede rechazar."}), 404
 
         for suffix in ("_preview.mp3", "_preview.webp"):
             p_prev = os.path.join(CATALOGO_DIR, f"{safe_pid}{suffix}")
@@ -4311,11 +4204,23 @@ def api_admin_rechazar_catalogo(project_id):
                 except Exception:
                     pass
 
+        if insumos["uid_creador"]:
+            firestore_upsert_doc(
+                f"usuarios/{insumos['uid_creador']}/proyectos/{safe_pid}",
+                {
+                    "estado_publicacion": "rechazada",
+                    "administrador_controla": False,
+                    "motivo_rechazo": motivo
+                },
+                bearer_token=auth_info["raw_token"]
+            )
+
         firestore_upsert_doc(
             f"catalogo_peliculas/{safe_pid}",
             {
                 "publicada": False,
                 "estado": "rechazada",
+                "administrador_controla": False,
                 "motivo_rechazo": motivo,
                 "fecha_revision": "__SERVER_TIMESTAMP__",
                 "updatedAt": "__SERVER_TIMESTAMP__"
@@ -4323,22 +4228,10 @@ def api_admin_rechazar_catalogo(project_id):
             bearer_token=auth_info["raw_token"]
         )
 
-        if insumos["uid_creador"]:
-            try:
-                firestore_upsert_doc(
-                    f"usuarios/{insumos['uid_creador']}/proyectos/{safe_pid}",
-                    {
-                        "estado_publicacion": "rechazada",
-                        "motivo_rechazo": motivo
-                    },
-                    bearer_token=auth_info["raw_token"]
-                )
-            except Exception:
-                pass
-
         meta = _leer_meta_catalogo(safe_pid)
         if meta:
             meta["estado"] = "rechazada"
+            meta["administrador_controla"] = False
             meta["motivo_rechazo"] = motivo
             _guardar_meta_catalogo(safe_pid, meta)
         try:
@@ -4801,6 +4694,14 @@ def api_admin_listar_cola_catalogo():
         ordered_items = sorted(items_map.values(), key=submitted_at, reverse=True)
         items = []
         for item in ordered_items:
+            if item.get("estado") == "rechazada":
+                continue
+            creator_uid = str(item.get("uid_creador") or "").strip()
+            if creator_uid and not item["publicada"] and not firestore_get_doc(
+                f"usuarios/{creator_uid}/proyectos/{item['proyecto_id']}",
+                bearer_token=auth_info["raw_token"]
+            ):
+                continue
             portada_directa = item.get("portada_directa_url") or item.get("portada_fallback_str") or ""
             if not str(portada_directa).startswith(("http://", "https://")):
                 portada_directa = ""
@@ -4835,7 +4736,6 @@ def api_admin_listar_cola_catalogo():
                 "video_preservado": bool(item["video_source_url"]),
                 "bloques_ad_guardados": bloques_count,
                 "submitted_at": item.get("submitted_at") or 0,
-                "lector_email": item.get("lector_email") or "",
                 "anio": item.get("anio") or datetime.now(timezone.utc).year
             })
         return jsonify({"status": "success", "items": items}), 200

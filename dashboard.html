@@ -401,19 +401,6 @@
                 </div>
             </section>
 
-            <section id="shared-projects-section" class="glass-panel rounded-3xl p-6 border border-accent/20 space-y-4">
-                <div class="pb-3 border-b border-white/10">
-                    <h2 class="text-lg font-bold text-white flex items-center gap-2">
-                        <span class="material-symbols-outlined text-accent text-[22px]">visibility</span>
-                        <span>Proyectos compartidos conmigo</span>
-                    </h2>
-                    <p class="text-xs text-zinc-400 mt-0.5">Puedes ver y escuchar estos proyectos; no puedes modificarlos.</p>
-                </div>
-                <div id="shared-projects-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-                    <div class="p-5 text-center text-xs text-zinc-400">Cargando proyectos compartidos...</div>
-                </div>
-            </section>
-
             <!-- Barra de Búsqueda de Proyectos con lupa como icono al inicio (a la izquierda) -->
             <div class="relative w-full max-w-xl group">
                 <div class="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none z-10">
@@ -1246,7 +1233,6 @@
                     loadAdminColaboradoresDashboard();
                 }
                 loadProjects(user.uid);
-                loadSharedProjects(user.uid);
             });
 
             // Logout
@@ -1611,59 +1597,6 @@
 
             // Real-time Projects loader & Search Engine (%BUSQUEDA%)
             let allUserProjects = [];
-            let sharedProjects = [];
-
-            function renderSharedProjects() {
-                const grid = document.getElementById('shared-projects-grid');
-                if (!grid) return;
-                grid.replaceChildren();
-                if (sharedProjects.length === 0) {
-                    const empty = document.createElement('div');
-                    empty.className = 'col-span-full p-5 text-center text-xs text-zinc-400';
-                    empty.textContent = 'No tienes proyectos compartidos por el administrador.';
-                    grid.appendChild(empty);
-                    return;
-                }
-
-                sharedProjects.forEach(project => {
-                    const card = document.createElement('article');
-                    card.className = 'p-4 rounded-2xl bg-surface-container-high/60 border border-white/10 flex items-center justify-between gap-3';
-                    const details = document.createElement('div');
-                    details.className = 'min-w-0';
-                    const title = document.createElement('h3');
-                    title.className = 'text-sm font-bold text-white truncate';
-                    title.textContent = project.titulo || 'Proyecto compartido';
-                    const provenance = document.createElement('p');
-                    provenance.className = 'text-[11px] text-zinc-400 mt-1 truncate';
-                    provenance.textContent = `Compartido por ${project.shared_by_email || 'el administrador'} · Solo lectura`;
-                    details.append(title, provenance);
-
-                    const openButton = document.createElement('a');
-                    openButton.className = 'shrink-0 px-3 py-2 rounded-xl bg-accent/15 hover:bg-accent/25 border border-accent/30 text-accent text-xs font-bold';
-                    openButton.textContent = 'Ver proyecto';
-                    openButton.href = `viewer.html?project=${encodeURIComponent(project.proyecto_id)}&owner=${encodeURIComponent(project.owner_uid)}`;
-                    card.append(details, openButton);
-                    grid.appendChild(card);
-                });
-            }
-
-            function loadSharedProjects(uid) {
-                db.collection('usuarios').doc(uid).collection('proyectos_compartidos')
-                    .onSnapshot(snapshot => {
-                        sharedProjects = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }))
-                            .sort((a, b) => {
-                                const aTime = a.createdAt?.seconds || 0;
-                                const bTime = b.createdAt?.seconds || 0;
-                                return bTime - aTime;
-                            });
-                        renderSharedProjects();
-                    }, error => {
-                        console.error('Error cargando proyectos compartidos:', error);
-                        const grid = document.getElementById('shared-projects-grid');
-                        if (grid) grid.textContent = 'No se pudieron cargar los proyectos compartidos.';
-                    });
-            }
-
             function renderProjectsList(searchTerm = '') {
                 projectGrid.innerHTML = '';
                 const term = searchTerm.toLowerCase().trim();
@@ -1710,11 +1643,11 @@
                     const activeUserEmail = (auth.currentUser?.email || '').toLowerCase();
                     const activeRole = (activeUserEmail === SUPERADMIN_EMAIL.toLowerCase()) ? 'admin' : (currentUserProfile?.role || 'free');
                     const isAdminControlled = proj.administrador_controla === true ||
-                        ['en_revision', 'publicada'].includes(proj.estado_publicacion);
+                        proj.estado_publicacion === 'en_revision';
                     const canEditProject = !isAdminControlled || activeRole === 'admin';
                     card.addEventListener('click', () => {
                         if (!canEditProject) {
-                            showToast('Este proyecto está bajo control del administrador y ya no se puede editar desde tu cuenta.', 'warn');
+                            showToast('El proyecto está en revisión. Podrás editarlo cuando el administrador lo apruebe o rechace.', 'warn');
                             return;
                         }
                         window.location.href = `editor.html?project=${proj.id}`;
@@ -1732,11 +1665,11 @@
 
                     let pubBadgeHtml = '';
                     if (proj.estado_publicacion === 'publicada') {
-                        pubBadgeHtml = `<span class="absolute top-3 left-3 z-10 px-2.5 py-1 rounded-full text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-400/40 backdrop-blur-md flex items-center gap-1"><span class="material-symbols-outlined text-[13px]">verified</span>Publicado</span>`;
+                        pubBadgeHtml = `<span class="absolute top-3 left-3 z-10 px-2.5 py-1 rounded-full text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-400/40 backdrop-blur-md flex items-center gap-1"><span class="material-symbols-outlined text-[13px]">verified</span>Aprobado</span>`;
                     } else if (proj.estado_publicacion === 'en_revision') {
                         pubBadgeHtml = `<span class="absolute top-3 left-3 z-10 px-2.5 py-1 rounded-full text-[10px] font-bold bg-amber-500/20 text-amber-200 border border-amber-400/40 backdrop-blur-md flex items-center gap-1"><span class="material-symbols-outlined text-[13px]">hourglass_top</span>En revisión</span>`;
                     } else if (proj.estado_publicacion === 'rechazada') {
-                        pubBadgeHtml = `<span class="absolute top-3 left-3 z-10 px-2.5 py-1 rounded-full text-[10px] font-bold bg-red-500/20 text-red-300 border border-red-400/40 backdrop-blur-md flex items-center gap-1"><span class="material-symbols-outlined text-[13px]">cancel</span>Revisión rechazada</span>`;
+                        pubBadgeHtml = `<span class="absolute top-3 left-3 z-10 px-2.5 py-1 rounded-full text-[10px] font-bold bg-red-500/20 text-red-300 border border-red-400/40 backdrop-blur-md flex items-center gap-1"><span class="material-symbols-outlined text-[13px]">cancel</span>Rechazado</span>`;
                     }
 
                     const isAuthorizedForCatalog = (activeRole === 'colaborador' || activeRole === 'admin');
@@ -1752,9 +1685,9 @@
 
                     card.innerHTML = `
                         ${pubBadgeHtml}
-                        ${canEditProject ? `<button class="delete-project-btn absolute top-3 right-3 z-10 w-8 h-8 rounded-full bg-black/60 backdrop-blur-md border border-white/15 flex items-center justify-center text-white/70 hover:text-red-400 hover:bg-red-500/20 hover:border-red-500/40 transition-all duration-200 shadow-md" data-id="${proj.id}">
+                        <button class="delete-project-btn absolute top-3 right-3 z-10 w-8 h-8 rounded-full bg-black/60 backdrop-blur-md border border-white/15 flex items-center justify-center text-white/70 hover:text-red-400 hover:bg-red-500/20 hover:border-red-500/40 transition-all duration-200 shadow-md" data-id="${proj.id}">
                             <span class="material-symbols-outlined text-[17px]">delete</span>
-                        </button>` : ''}
+                        </button>
                         <div class="aspect-video w-full bg-zinc-950/80 relative overflow-hidden flex items-center justify-center">
                             ${proj.thumbnailUrl 
                                 ? `<img src="${proj.thumbnailUrl}" alt="${proj.name || 'Proyecto'}" class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500" loading="lazy" />`
@@ -2353,7 +2286,6 @@
                                     </p>
                                     ${item.administrador_controla ? `<p class="text-[11px] text-amber-300">Proyecto bajo control del administrador.</p>` : ''}
                                     ${!isPub ? `<p class="text-[11px] text-zinc-400">Video original vinculado y ${Number(item.bloques_ad_guardados ?? item.bloques_count ?? 0)} bloques de audiodescripción guardados.</p>` : ''}
-                                    ${item.lector_email ? `<p class="text-[11px] text-accent">Acceso de solo lectura: ${escapeHtmlDash(item.lector_email)}</p>` : ''}
                                 </div>
                                 <div class="flex flex-wrap items-center gap-2 shrink-0">
                                     ${editorHref ? `
@@ -2378,17 +2310,11 @@
                                             <span class="material-symbols-outlined text-[15px]">fact_check</span>
                                             <span>Aprobar / publicar</span>
                                         </button>
-                                    `}
-                                    ${item.uid_creador ? `
-                                        <button type="button" onclick="window.asignarAdminDashCatalogItem('${pid}')"
-                                            class="px-3 py-1.5 rounded-xl bg-accent/15 hover:bg-accent/25 border border-accent/30 text-accent text-xs font-bold transition-all">
-                                            ${item.lector_email ? 'Cambiar lector' : 'Asignar solo lectura'}
+                                        <button type="button" onclick="window.rechazarAdminDashCatalogItem('${pid}', this)"
+                                            class="px-3.5 py-1.5 rounded-xl bg-red-950/60 hover:bg-red-900/70 border border-red-700/40 text-red-300 hover:text-white text-xs font-bold transition-all">
+                                            Rechazar
                                         </button>
-                                    ` : ''}
-                                    <button type="button" onclick="window.eliminarAdminDashCatalogItem('${pid}', this)"
-                                        class="px-3.5 py-1.5 rounded-xl bg-red-950/80 hover:bg-red-900 border border-red-600/50 text-red-200 hover:text-white text-xs font-bold transition-all">
-                                        Eliminar proyecto
-                                    </button>
+                                    `}
                                 </div>
                             </div>
                         `;
@@ -2421,32 +2347,37 @@
                 });
             };
 
-            window.asignarAdminDashCatalogItem = async function(pid) {
+            window.rechazarAdminDashCatalogItem = async function(pid, btnEl) {
                 if (!auth.currentUser) return;
                 const item = dashAdminCatalogCache.get(pid);
                 if (!item) return;
-                const email = prompt('Correo de la cuenta AudescAI que tendrá acceso de solo lectura:', item.lector_email || '');
-                if (email === null || !email.trim()) return;
-                if (item.lector_email && item.lector_email.toLowerCase() !== email.trim().toLowerCase() &&
-                    !confirm(`El acceso actual de ${item.lector_email} será reemplazado. ¿Continuar?`)) return;
+                const nombre = item.titulo || pid;
+                if (!confirm(`¿Rechazar "${nombre}"? El colaborador recuperará la posibilidad de editarlo.`)) return;
+                const motivo = prompt('Motivo del rechazo (opcional):', '');
+                if (motivo === null) return;
 
+                const originalHtml = btnEl.innerHTML;
+                btnEl.disabled = true;
+                btnEl.textContent = 'Rechazando...';
                 try {
                     const idToken = await auth.currentUser.getIdToken(true);
-                    const response = await fetch(`${FLASK_API}/api/admin/catalogo/${encodeURIComponent(pid)}/compartir`, {
+                    const response = await fetch(`${FLASK_API}/api/admin/catalogo/${encodeURIComponent(pid)}/rechazar`, {
                         method: 'POST',
                         headers: {
                             'Authorization': `Bearer ${idToken}`,
                             'Content-Type': 'application/json'
                         },
-                        body: JSON.stringify({ email })
+                        body: JSON.stringify({ motivo })
                     });
                     const data = await response.json().catch(() => ({}));
                     if (!response.ok) throw new Error(data.message || `Error (${response.status})`);
-                    showToast(data.message || 'Proyecto asignado en modo solo lectura.', 'success');
+                    showToast(data.message || 'Proyecto rechazado; el colaborador ya puede editarlo.', 'success');
                     await loadAdminColaboradoresDashboard();
                 } catch (error) {
-                    console.error('Error asignando proyecto en modo solo lectura:', error);
-                    showToast(error.message || 'No se pudo asignar el proyecto.', 'error');
+                    console.error('Error rechazando proyecto:', error);
+                    showToast(error.message || 'No se pudo rechazar el proyecto.', 'error');
+                    btnEl.disabled = false;
+                    btnEl.innerHTML = originalHtml;
                 }
             };
 
@@ -2475,36 +2406,6 @@
                     showToast(err.message || 'Error al quitar del catálogo.', 'error');
                     btnEl.disabled = false;
                     btnEl.innerHTML = orig;
-                }
-            };
-
-            window.eliminarAdminDashCatalogItem = async function(pid, btnEl) {
-                if (!auth.currentUser) return;
-                const item = dashAdminCatalogCache.get(pid);
-                const nombre = item?.titulo || pid;
-                if (!confirm(`¿Eliminar permanentemente "${nombre}" de CineParaCiegos.com? Se borrarán sus archivos y ficha del catálogo; el proyecto original del colaborador se conservará.`)) return;
-                const originalHtml = btnEl.innerHTML;
-                btnEl.disabled = true;
-                btnEl.textContent = 'Eliminando...';
-                try {
-                    const idToken = await auth.currentUser.getIdToken(true);
-                    const response = await fetch(`${FLASK_API}/api/admin/catalogo/${encodeURIComponent(pid)}/quitar`, {
-                        method: 'POST',
-                        headers: {
-                            'Authorization': `Bearer ${idToken}`,
-                            'Content-Type': 'application/json'
-                        },
-                        body: JSON.stringify({ eliminar_definitivo: true })
-                    });
-                    const data = await response.json().catch(() => ({}));
-                    if (!response.ok) throw new Error(data.message || `Error (${response.status})`);
-                    showToast(data.message || `"${nombre}" fue eliminado del catálogo.`, 'info');
-                    await loadAdminColaboradoresDashboard();
-                } catch (error) {
-                    console.error('Error eliminando proyecto del catálogo:', error);
-                    showToast(error.message || 'No se pudo eliminar el proyecto.', 'error');
-                    btnEl.disabled = false;
-                    btnEl.innerHTML = originalHtml;
                 }
             };
 
@@ -2557,7 +2458,6 @@
                 if (isSuper) {
                     dashPubAdminFormatBox?.classList.remove('hidden');
                     document.getElementById('dash-pub-audio-box')?.classList.remove('hidden');
-                    document.getElementById('dash-colab-project-note')?.classList.add('hidden');
                     dashPubRightsWrap?.classList.add('hidden');
                     if (dashPubRightsCheck) dashPubRightsCheck.required = false;
                     if (dashPubAudioFile) dashPubAudioFile.accept = '.mp3,.wav,.mp4,audio/mpeg,audio/wav,video/mp4';
@@ -2569,7 +2469,6 @@
                 } else {
                     dashPubAdminFormatBox?.classList.add('hidden');
                     document.getElementById('dash-pub-audio-box')?.classList.add('hidden');
-                    document.getElementById('dash-colab-project-note')?.classList.remove('hidden');
                     dashPubRightsWrap?.classList.remove('hidden');
                     if (dashPubRightsCheck) {
                         dashPubRightsCheck.required = true;
@@ -2792,10 +2691,6 @@
                             <span><strong>Video (.MP4 + Control AD)</strong><br><span class="text-[10px] text-zinc-400">AD activada por defecto y botón para activarla/desactivarla</span></span>
                         </label>
                     </div>
-                </div>
-
-                <div id="dash-colab-project-note" class="p-3 rounded-xl bg-cyan-500/10 border border-cyan-500/25 text-[11px] text-cyan-200 leading-relaxed">
-                    Se enviará a revisión <strong>tu proyecto completo</strong> (con su video y sus pistas de audiodescripción sincronizadas) junto con la información de este formulario.
                 </div>
 
                 <!-- Portada WebP -->
