@@ -21,6 +21,6 @@ jobs:
             echo "::error::Falta el secret COOLIFY_TOKEN en Settings > Secrets and variables > Actions"
             exit 1
           fi
-          curl -sS --fail-with-body -X GET \
+          curl -sS --fail-with-body -X POST \
             "http://201.58.102.108:8000/api/v1/deploy?uuid=kyygxw6qtl48p0sni0tvqmcz&force=false" \
             -H "Authorization: Bearer $COOLIFY_TOKEN"
