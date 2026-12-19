@@ -3548,7 +3548,7 @@
                     triggerDownload(blob, `${projectName}_mezcla_final.mp3`);
 
                     closeRenderOverlay();
-                    showToast('¡Mezcla de audio renderizada y descargada con éxito!', 'success', 5000);
+                    showToast('¡Audiodescripción MP3 descargada con éxito!', 'success', 5000);
 
                     // Actualizar status a Renderizado
                     await db.collection('usuarios').doc(uid).collection('proyectos').doc(id_proyecto).update({
@@ -3566,8 +3566,11 @@
             function triggerDownload(blob, filename) {
                 const url = URL.createObjectURL(blob);
                 const a = Object.assign(document.createElement('a'), { href: url, download: filename });
+                a.style.display = 'none';
+                document.body.appendChild(a);
                 a.click();
-                URL.revokeObjectURL(url);
+                a.remove();
+                window.setTimeout(() => URL.revokeObjectURL(url), 1000);
             }
 
             // ═══════════════════════════════════════════════════════════

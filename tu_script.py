@@ -1976,13 +1976,13 @@ def api_tts():
 @app.route('/renderizar-audio-fase2', methods=['POST'])
 def api_renderizar_audio_fase2():
     """
-    Renderiza la mezcla final de audio (.mp3) combinando el audio original del video
-    con las pistas de audiodescripción sincronizadas según la edición actual del editor.
+    Renderiza una pista MP3 que contiene únicamente la audiodescripción y sus silencios
+    sincronizados con la edición actual del editor.
     """
     data = request.json or {}
-    video_url = data.get("video_url")
-    proyecto_id = data.get("proyecto_id")
-    bloques_editados = data.get("bloques", [])
+    video_url = str(data.get("video_url") or "").strip()
+    proyecto_id = str(data.get("proyecto_id") or "").strip()
+    bloques_editados = data.get("bloques") if isinstance(data.get("bloques"), list) else []
     try:
         ad_volume = max(0.0, min(2.0, float(data.get("ad_volume", 1.0))))
     except (TypeError, ValueError):
@@ -1991,29 +1991,39 @@ def api_renderizar_audio_fase2():
     if not video_url or not proyecto_id:
         return jsonify({"status": "error", "message": "Faltan parámetros obligatorios: video_url, proyecto_id"}), 400
 
-    video_path = os.path.join(TEMP_DIR, f"{proyecto_id}_original.mp4")
-    ruta_mezcla_mp3 = os.path.join(TEMP_DIR, f"{proyecto_id}_mezcla_ad_final.mp3")
+    safe_pid = _sanitizar_project_id(proyecto_id)
+    export_id = uuid.uuid4().hex
+    video_path = os.path.join(TEMP_DIR, f"{safe_pid}_{export_id}_audio_source.mp4")
+    ruta_wav = os.path.join(TEMP_DIR, f"{safe_pid}_{export_id}_audio.wav")
+    ruta_mezcla_mp3 = os.path.join(TEMP_DIR, f"{safe_pid}_{export_id}_audiodescripcion.mp3")
+    rutas_archivos_ad = []
+    pistas_ad = []
+    video_original = None
+    pista_base_silencio = None
+    audio_final = None
+    response = None
 
     try:
-        if not os.path.exists(video_path):
-            descargar_video(video_url, video_path)
+        descargar_video(video_url, video_path)
 
         video_original = VideoFileClip(video_path)
-        audio_original = video_original.audio
-        pistas_ad = []
-        rutas_archivos_ad = []
+        duracion_total = float(video_original.duration or 0)
 
-        for i, bloque in enumerate(bloques_editados):
-            texto = bloque.get("text", "").strip()
-            inicio_clip = float(bloque.get("start", 0))
-            voz_id = bloque.get("voice", "es-MX-JorgeNeural")
-            rate = bloque.get("rate", "+0%").strip()
+        bloques_validos = [
+            bloque for bloque in bloques_editados
+            if isinstance(bloque, dict) and str(bloque.get("text") or "").strip()
+        ]
+        if not bloques_validos:
+            return jsonify({"status": "error", "message": "No hay bloques de audiodescripción para renderizar."}), 400
 
-            if not texto:
-                continue
+        for i, bloque in enumerate(bloques_validos):
+            texto = str(bloque.get("text") or "").strip()
+            inicio_clip = max(0.0, float(bloque.get("start", 0) or 0))
+            voz_id = str(bloque.get("voice") or "es-MX-JorgeNeural")
+            rate = str(bloque.get("rate") or "+0%").strip()
 
-            path_audio = generar_audio_pro(texto, i, voz_id, proyecto_id=proyecto_id, rate=rate)
-            if not path_audio:
+            path_audio = generar_audio_pro(texto, i, voz_id, proyecto_id=safe_pid, rate=rate)
+            if not path_audio or not os.path.exists(path_audio):
                 continue
 
             rutas_archivos_ad.append(path_audio)
@@ -2025,54 +2035,79 @@ def api_renderizar_audio_fase2():
 
         if not pistas_ad:
             return jsonify({"status": "error", "message": "No hay pistas de audiodescripción para renderizar."}), 400
-        else:
-            # PISTA PURA Y EXCLUSIVA DE AUDIODESCRIPCIÓN (Solo voz IA sincronizada, con silencios digitales continuos)
-            duracion_total = video_original.duration if (video_original and video_original.duration) else 0
-            if not duracion_total or duracion_total <= 0:
-                duracion_total = max([float(b.get("end", 0)) for b in bloques_editados] + [10.0])
+        if duracion_total <= 0:
+            duracion_total = max(float(b.get("end", 0) or 0) for b in bloques_validos)
+        if duracion_total <= 0:
+            return jsonify({"status": "error", "message": "No se pudo determinar la duración de la audiodescripción."}), 400
 
-            def generar_silencio_digital(t):
-                if isinstance(t, np.ndarray):
-                    return np.zeros((len(t), 2))
-                return np.zeros(2)
+        def generar_silencio_digital(t):
+            if isinstance(t, np.ndarray):
+                return np.zeros((len(t), 2))
+            return np.zeros(2)
 
-            pista_base_silencio = AudioClip(generar_silencio_digital, duration=duracion_total)
-            pista_base_silencio.fps = 44100
+        pista_base_silencio = AudioClip(generar_silencio_digital, duration=duracion_total)
+        pista_base_silencio.fps = 44100
+        audio_final = CompositeAudioClip([pista_base_silencio] + pistas_ad)
+        audio_final.duration = duracion_total
+        audio_final.fps = 44100
+        audio_final.write_audiofile(ruta_wav, fps=44100, codec="pcm_s16le", verbose=False, logger=None)
 
-            audio_final = CompositeAudioClip([pista_base_silencio] + pistas_ad)
-            audio_final.duration = duracion_total
-            audio_final.fps = 44100
+        resultado_ffmpeg = subprocess.run(
+            [
+                "ffmpeg", "-y", "-i", ruta_wav,
+                "-vn", "-acodec", "libmp3lame", "-b:a", "128k", "-ar", "44100",
+                ruta_mezcla_mp3
+            ],
+            capture_output=True,
+            text=True,
+            timeout=600
+        )
+        if resultado_ffmpeg.returncode != 0 or not os.path.exists(ruta_mezcla_mp3) or os.path.getsize(ruta_mezcla_mp3) < 500:
+            raise RuntimeError(f"No se pudo codificar el MP3 de audiodescripción: {resultado_ffmpeg.stderr[-300:]}")
 
-        if audio_final is not None:
-            audio_final.write_audiofile(ruta_mezcla_mp3, fps=44100, verbose=False, logger=None)
-        else:
-            return jsonify({"status": "error", "message": "No se pudo generar la mezcla de audio."}), 500
-
-        video_original.close()
-        for a in pistas_ad:
-            try:
-                a.close()
-            except:
-                pass
-
-        for path_a in rutas_archivos_ad:
-            try:
-                if os.path.exists(path_a):
-                    os.remove(path_a)
-            except:
-                pass
-
-        return send_file(
+        response = send_file(
             ruta_mezcla_mp3,
             as_attachment=True,
-            download_name=f"audiodescripcion_{proyecto_id}.mp3",
+            download_name=f"audiodescripcion_{safe_pid}.mp3",
             mimetype="audio/mpeg"
         )
+        def limpiar_mp3_exportado():
+            if os.path.exists(ruta_mezcla_mp3):
+                try:
+                    os.remove(ruta_mezcla_mp3)
+                except OSError as cleanup_error:
+                    print(f"[Render Audio Warning] No se pudo limpiar {ruta_mezcla_mp3}: {cleanup_error}", flush=True)
+
+        response.call_on_close(limpiar_mp3_exportado)
+        return response
 
     except Exception as e:
         import traceback
         traceback.print_exc()
         return jsonify({"status": "error", "message": f"Error al renderizar audio: {str(e)}"}), 500
+    finally:
+        for clip in [audio_final, pista_base_silencio] + pistas_ad:
+            if clip is not None:
+                try:
+                    clip.close()
+                except Exception as close_error:
+                    print(f"[Render Audio Warning] No se pudo cerrar pista temporal: {close_error}", flush=True)
+        if video_original is not None:
+            try:
+                video_original.close()
+            except Exception as close_error:
+                print(f"[Render Audio Warning] No se pudo cerrar el video temporal: {close_error}", flush=True)
+        for path in [video_path, ruta_wav] + rutas_archivos_ad:
+            if path and os.path.exists(path):
+                try:
+                    os.remove(path)
+                except OSError as cleanup_error:
+                    print(f"[Render Audio Warning] No se pudo limpiar {path}: {cleanup_error}", flush=True)
+        if os.path.exists(ruta_mezcla_mp3) and response is None:
+            try:
+                os.remove(ruta_mezcla_mp3)
+            except OSError as cleanup_error:
+                print(f"[Render Audio Warning] No se pudo limpiar {ruta_mezcla_mp3}: {cleanup_error}", flush=True)
 
 @app.route('/renderizar-fase2', methods=['POST'])
 def api_fase2():
@@ -3867,18 +3902,9 @@ def api_admin_aprobar_catalogo(project_id):
                 video_url_final = f"{PUBLIC_API_URL}/api/catalogo/media/{safe_pid}_video_orig.mp4?v={ts_now}"
                 ad_track_url_final = f"{PUBLIC_API_URL}/api/catalogo/media/{safe_pid}_ad_track.mp3?v={ts_now}"
                 tiene_ad_separada = True
-                # Generar también el MP3 mezclado (audio original + audiodescripción) como respaldo accesible
-                try:
-                    generar_mp3_ligero_catalogo(
-                        safe_pid,
-                        insumos["video_url"],
-                        insumos["bloques"],
-                        insumos["ad_volume"],
-                        final_mp3_path
-                    )
-                    audio_url_final = f"{PUBLIC_API_URL}/api/catalogo/media/{safe_pid}.mp3?v={ts_now}"
-                except Exception as e_mix_bk:
-                    print(f"[Aprobar Catálogo] Aviso generando MP3 mezclado complementario: {e_mix_bk}", flush=True)
+                # En modo video el reproductor usa el audio original del MP4 y una pista AD independiente.
+                if os.path.exists(final_mp3_path):
+                    os.remove(final_mp3_path)
             else:
                 # SOLO AUDIO MP3 CON PORTADA = (Audio original del video + Pista de audiodescripción mezclados)
                 duracion_seg_real = generar_mp3_ligero_catalogo(
@@ -4290,15 +4316,6 @@ def api_admin_upload_directo_chunk():
             os.replace(raw_assembled, final_mp4_path)
             dur_seg = detectar_duracion_segundos(final_mp4_path)
             video_url = f"{PUBLIC_API_URL}/api/catalogo/media/{final_mp4_name}?v={ts_now}"
-
-            # Extraer pista MP3 ligera complementaria y portada automática de respaldo
-            final_mp3_name = f"{upload_id}.mp3"
-            final_mp3_path = os.path.join(CATALOGO_DIR, final_mp3_name)
-            try:
-                convertir_audio_a_mp3_catalogo(final_mp4_path, final_mp3_path, bitrate="96k")
-                audio_url = f"{PUBLIC_API_URL}/api/catalogo/media/{final_mp3_name}?v={ts_now}"
-            except Exception:
-                pass
 
             auto_cover_name = f"{upload_id}_autocover.webp"
             auto_cover_path = os.path.join(CATALOGO_DIR, auto_cover_name)
