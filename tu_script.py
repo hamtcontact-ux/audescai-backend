@@ -4301,7 +4301,7 @@ def api_admin_rechazar_catalogo(project_id):
 
 @app.route('/api/admin/catalogo/<project_id>/transferir', methods=['POST', 'OPTIONS'])
 def api_admin_transferir_catalogo(project_id):
-    """Transfiere el proyecto completo a otro colaborador, conservando su ID y estado."""
+    """Transfiere el proyecto al colaborador o lo recupera sin eliminar su registro administrativo."""
     if request.method == 'OPTIONS':
         resp = Response()
         resp.headers['Access-Control-Allow-Origin'] = '*'
@@ -4316,41 +4316,79 @@ def api_admin_transferir_catalogo(project_id):
 
         safe_pid = _sanitizar_project_id(project_id)
         body = (request.json if request.is_json else {}) or {}
-        recipient_uid = str(body.get("recipient_uid") or "").strip()
-        if not recipient_uid or "/" in recipient_uid:
-            return jsonify({"status": "error", "message": "Debes seleccionar el colaborador que recibirá el proyecto."}), 400
+        action = str(body.get("action") or "share").strip().lower()
+        if action not in ("share", "recover"):
+            return jsonify({"status": "error", "message": "La acción de transferencia no es válida."}), 400
 
-        catalog_doc = firestore_get_doc(
-            f"catalogo_peliculas/{safe_pid}",
-            bearer_token=auth_info["raw_token"]
-        )
-        if not catalog_doc:
-            return jsonify({"status": "error", "message": "No se encontró el proyecto en el catálogo administrativo."}), 404
+        catalog_path = f"catalogo_peliculas/{safe_pid}"
+        catalog_doc = firestore_get_doc(catalog_path, bearer_token=auth_info["raw_token"])
+        catalog_exists = catalog_doc is not None
+        catalog_doc = catalog_doc or {}
 
         meta = _leer_meta_catalogo(safe_pid)
         if not isinstance(meta, dict):
             meta = {}
-        source_uid = str(catalog_doc.get("uid_creador") or meta.get("uid_creador") or "").strip()
-        if not source_uid or "/" in source_uid:
-            return jsonify({"status": "error", "message": "El proyecto no tiene un colaborador propietario válido."}), 400
+        pending_meta = {}
+        try:
+            pending_raw = redis_client.hget("catalogo:pending_meta", safe_pid)
+            if pending_raw:
+                pending_meta = json.loads(pending_raw)
+                if not isinstance(pending_meta, dict):
+                    pending_meta = {}
+        except Exception as redis_error:
+            print(f"[Transferencia Catálogo Warning] No se pudo leer Redis para {safe_pid}: {redis_error}", flush=True)
+
+        project_meta = dict(meta)
+        project_meta.update(pending_meta)
+        project_meta.update(catalog_doc)
+        is_shared = bool(project_meta.get("admin_compartido"))
+
+        if action == "recover":
+            if not is_shared:
+                return jsonify({"status": "error", "message": "Este proyecto no figura como compartido por el administrador."}), 409
+            source_uid = str(project_meta.get("admin_compartido_uid") or "").strip()
+            recipient_uid = str(
+                project_meta.get("admin_compartido_por_uid") or auth_info["uid"]
+            ).strip()
+            recipient_email = str(
+                project_meta.get("admin_compartido_por_email") or auth_info["email"]
+            ).strip()
+            if not source_uid or "/" in source_uid or not recipient_uid or "/" in recipient_uid:
+                return jsonify({"status": "error", "message": "No se pudo identificar al propietario actual o al administrador del proyecto compartido."}), 400
+        else:
+            if is_shared:
+                return jsonify({"status": "error", "message": "El proyecto ya está compartido; usa Recuperar para devolverlo al administrador."}), 409
+            recipient_uid = str(body.get("recipient_uid") or "").strip()
+            if not recipient_uid or "/" in recipient_uid:
+                return jsonify({"status": "error", "message": "Debes seleccionar el colaborador que recibirá el proyecto."}), 400
+
+            recipient_profile = firestore_get_doc(
+                f"usuarios/{recipient_uid}",
+                bearer_token=auth_info["raw_token"]
+            )
+            if not recipient_profile or recipient_profile.get("role") != "colaborador":
+                return jsonify({"status": "error", "message": "El destinatario ya no es un colaborador activo."}), 400
+            recipient_email = str(recipient_profile.get("email") or "").strip()
+            if not recipient_email:
+                return jsonify({"status": "error", "message": "El colaborador destinatario no tiene un correo válido."}), 400
+            source_uid = str(
+                catalog_doc.get("uid_creador")
+                or pending_meta.get("uid_creador")
+                or meta.get("uid_creador")
+                or body.get("current_owner_uid")
+                or auth_info["uid"]
+            ).strip()
+            if not source_uid or "/" in source_uid:
+                return jsonify({"status": "error", "message": "No se pudo identificar al propietario actual del proyecto."}), 400
+
         if source_uid == recipient_uid:
             return jsonify({"status": "error", "message": "El colaborador seleccionado ya es propietario del proyecto."}), 400
-
-        recipient_profile = firestore_get_doc(
-            f"usuarios/{recipient_uid}",
-            bearer_token=auth_info["raw_token"]
-        )
-        if not recipient_profile or recipient_profile.get("role") != "colaborador":
-            return jsonify({"status": "error", "message": "El destinatario ya no es un colaborador activo."}), 400
-        recipient_email = str(recipient_profile.get("email") or "").strip()
-        if not recipient_email:
-            return jsonify({"status": "error", "message": "El colaborador destinatario no tiene un correo válido."}), 400
 
         source_path = f"usuarios/{source_uid}/proyectos/{safe_pid}"
         destination_path = f"usuarios/{recipient_uid}/proyectos/{safe_pid}"
         source_project = _firestore_rest_get_raw_doc(source_path, auth_info["raw_token"])
         if not source_project:
-            return jsonify({"status": "error", "message": "El proyecto ya no existe en el dashboard del colaborador propietario."}), 404
+            return jsonify({"status": "error", "message": "El proyecto ya no existe bajo la cuenta de su propietario actual."}), 404
         if _firestore_rest_get_raw_doc(destination_path, auth_info["raw_token"]):
             return jsonify({"status": "error", "message": "El colaborador destinatario ya tiene un proyecto con ese ID; no se modificó ningún dato."}), 409
 
@@ -4371,6 +4409,8 @@ def api_admin_transferir_catalogo(project_id):
                 "message": "El proyecto contiene demasiados documentos asociados para transferirlo de forma segura en una única operación."
             }), 413
 
+        was_published = bool(project_meta.get("publicada"))
+        next_state = "publicada" if was_published else ("compartido" if action == "share" else "recuperado")
         destination_project_fields = dict(source_project.get("fields") or {})
         for field_name in ("uid", "owner_uid", "uid_creador"):
             if field_name in destination_project_fields:
@@ -4378,6 +4418,8 @@ def api_admin_transferir_catalogo(project_id):
         for field_name in ("email", "owner_email", "email_creador"):
             if field_name in destination_project_fields:
                 destination_project_fields[field_name] = {"stringValue": recipient_email}
+        destination_project_fields["administrador_controla"] = {"booleanValue": False}
+        destination_project_fields["estado_publicacion"] = {"stringValue": next_state}
 
         destination_writes = [{
             "update": {
@@ -4387,13 +4429,16 @@ def api_admin_transferir_catalogo(project_id):
             "currentDocument": {"exists": False}
         }]
         source_document_paths = [source_path]
+        source_document_versions = {source_path: source_project.get("updateTime")}
         for collection_name, documents in subcollections.items():
             for document in documents:
                 document_name = str(document.get("name") or "")
                 if not document_name:
                     raise RuntimeError(f"Firestore no devolvió el nombre de un documento de {collection_name}.")
                 document_id = document_name.rsplit("/", 1)[-1]
-                source_document_paths.append(f"{source_path}/{collection_name}/{document_id}")
+                source_document_path = f"{source_path}/{collection_name}/{document_id}"
+                source_document_paths.append(source_document_path)
+                source_document_versions[source_document_path] = document.get("updateTime")
                 destination_writes.append({
                     "update": {
                         "name": _firestore_rest_document_name(f"{destination_path}/{collection_name}/{document_id}"),
@@ -4404,22 +4449,61 @@ def api_admin_transferir_catalogo(project_id):
 
         _firestore_rest_commit(destination_writes, auth_info["raw_token"])
 
+        catalog_update_data = {
+            "proyecto_id": safe_pid,
+            "publicada": was_published,
+            "estado": next_state,
+            "uid_creador": recipient_uid,
+            "email_creador": recipient_email,
+            "administrador_controla": False,
+            "admin_compartido": action == "share",
+            "admin_compartido_uid": recipient_uid if action == "share" else "",
+            "admin_compartido_email": recipient_email if action == "share" else "",
+            "admin_compartido_por_uid": auth_info["uid"] if action == "share" else "",
+            "admin_compartido_por_email": auth_info["email"] if action == "share" else "",
+            "updatedAt": "__SERVER_TIMESTAMP__"
+        }
+        if not catalog_exists:
+            for field_name in (
+                "titulo", "sinopsis", "genero", "duracion", "duracion_segundos",
+                "anio", "bloques_count", "tipo_medio", "ad_volume",
+                "custom_audio_url", "portada_preview_url", "portada_directa_url",
+                "acepta_derechos_autor", "submitted_at"
+            ):
+                if project_meta.get(field_name) is not None:
+                    catalog_update_data[field_name] = project_meta[field_name]
+            catalog_update_data["tipo_medio"] = catalog_update_data.get("tipo_medio") or "video"
+            catalog_update_data["video_source_url"] = (
+                project_meta.get("video_source_url")
+                or project_meta.get("video_url")
+                or _firestore_val_to_py((source_project.get("fields") or {}).get("video_url"))
+                or ""
+            )
+            if not catalog_update_data.get("titulo"):
+                catalog_update_data["titulo"] = _firestore_val_to_py(
+                    (source_project.get("fields") or {}).get("name")
+                ) or "Sin título"
+
         catalog_path = f"catalogo_peliculas/{safe_pid}"
         catalog_owner_update = {
             "update": {
                 "name": _firestore_rest_document_name(catalog_path),
                 "fields": {
-                    "uid_creador": {"stringValue": recipient_uid},
-                    "email_creador": {"stringValue": recipient_email}
+                    field_name: _py_to_firestore_val(value)
+                    for field_name, value in catalog_update_data.items()
                 },
-                "updateMask": {"fieldPaths": ["uid_creador", "email_creador"]}
+                "updateMask": {"fieldPaths": list(catalog_update_data.keys())}
             },
-            "currentDocument": {"exists": True}
+            "currentDocument": {"exists": catalog_exists}
         }
-        source_delete_writes = [
-            {"delete": _firestore_rest_document_name(path), "currentDocument": {"exists": True}}
-            for path in source_document_paths
-        ]
+        source_delete_writes = []
+        for path in source_document_paths:
+            update_time = source_document_versions.get(path)
+            precondition = {"updateTime": update_time} if update_time else {"exists": True}
+            source_delete_writes.append({
+                "delete": _firestore_rest_document_name(path),
+                "currentDocument": precondition
+            })
         source_delete_writes.append(catalog_owner_update)
 
         try:
@@ -4448,8 +4532,19 @@ def api_admin_transferir_catalogo(project_id):
                 }), 500
             raise RuntimeError(f"No se completó la transferencia; se conservó el proyecto original. {transfer_error}")
 
-        meta["uid_creador"] = recipient_uid
-        meta["email_creador"] = recipient_email
+        meta.update({
+            "proyecto_id": safe_pid,
+            "uid_creador": recipient_uid,
+            "email_creador": recipient_email,
+            "estado": next_state,
+            "publicada": was_published,
+            "administrador_controla": False,
+            "admin_compartido": action == "share",
+            "admin_compartido_uid": recipient_uid if action == "share" else "",
+            "admin_compartido_email": recipient_email if action == "share" else "",
+            "admin_compartido_por_uid": auth_info["uid"] if action == "share" else "",
+            "admin_compartido_por_email": auth_info["email"] if action == "share" else ""
+        })
         warning = ""
         try:
             _guardar_meta_catalogo(safe_pid, meta)
@@ -4462,8 +4557,18 @@ def api_admin_transferir_catalogo(project_id):
             if pending_raw:
                 pending_meta = json.loads(pending_raw)
                 if isinstance(pending_meta, dict):
-                    pending_meta["uid_creador"] = recipient_uid
-                    pending_meta["email_creador"] = recipient_email
+                    pending_meta.update({
+                        "uid_creador": recipient_uid,
+                        "email_creador": recipient_email,
+                        "estado": next_state,
+                        "publicada": was_published,
+                        "administrador_controla": False,
+                        "admin_compartido": action == "share",
+                        "admin_compartido_uid": recipient_uid if action == "share" else "",
+                        "admin_compartido_email": recipient_email if action == "share" else "",
+                        "admin_compartido_por_uid": auth_info["uid"] if action == "share" else "",
+                        "admin_compartido_por_email": auth_info["email"] if action == "share" else ""
+                    })
                     redis_client.hset(
                         "catalogo:pending_meta",
                         safe_pid,
@@ -4474,7 +4579,11 @@ def api_admin_transferir_catalogo(project_id):
 
         response_data = {
             "status": "success",
-            "message": f"Proyecto transferido a {recipient_email}; se conservó el estado actual y el mismo ID."
+            "message": (
+                f"Proyecto compartido con {recipient_email}; seguirá visible en el panel del administrador."
+                if action == "share"
+                else "Proyecto recuperado en el panel del administrador con los últimos cambios."
+            )
         }
         if warning:
             response_data["warning"] = warning
@@ -4857,8 +4966,22 @@ def api_admin_listar_cola_catalogo():
                 pid = _sanitizar_project_id(project_id or data.get("proyecto_id") or data.get("id"))
             except ValueError:
                 return
-            item = dict(items_map.get(pid, {}))
+            previous_item = items_map.get(pid, {})
+            try:
+                previous_submission = int(previous_item.get("submitted_at") or 0)
+            except (TypeError, ValueError):
+                previous_submission = 0
+            try:
+                incoming_submission = int(data.get("submitted_at") or 0)
+            except (TypeError, ValueError):
+                incoming_submission = 0
+
+            item = dict(previous_item)
             item.update(data)
+            if previous_submission > 0 and previous_submission >= incoming_submission:
+                for field_name in ("estado", "publicada", "uid_creador", "email_creador", "administrador_controla"):
+                    if field_name in previous_item:
+                        item[field_name] = previous_item[field_name]
             item["id"] = pid
             item["proyecto_id"] = pid
             item["video_source_url"] = item.get("video_source_url") or item.get("video_url") or ""
@@ -4951,6 +5074,8 @@ def api_admin_listar_cola_catalogo():
                 "estado": item["estado"],
                 "uid_creador": item.get("uid_creador") or "",
                 "administrador_controla": bool(item.get("administrador_controla")),
+                "admin_compartido": bool(item.get("admin_compartido")),
+                "admin_compartido_uid": item.get("admin_compartido_uid") or "",
                 "email_creador": item.get("email_creador") or "",
                 "titulo": item.get("titulo") or "Sin título",
                 "sinopsis": item.get("sinopsis") or "",

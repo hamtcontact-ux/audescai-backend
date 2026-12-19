@@ -2425,6 +2425,7 @@
                     const pid = escapeHtmlSafe(item.proyecto_id || item.id);
                     const titulo = escapeHtmlSafe(item.titulo || 'Sin título');
                     const email = escapeHtmlSafe(item.email_creador || item.uid_creador || 'Administrador');
+                    const isShared = item.admin_compartido === true;
                     const hasEditorProject = Boolean(item.uid_creador);
                     const editorHref = hasEditorProject
                         ? `editor.html?project=${encodeURIComponent(item.proyecto_id || item.id)}&owner=${encodeURIComponent(item.uid_creador)}`
@@ -2435,7 +2436,7 @@
                     const estadoTag = !isPublished
                         ? (item.estado === 'retirada'
                             ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-zinc-700/60 text-zinc-300 border border-white/10">Retirado</span>`
-                            : `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/30">En revisión</span>`)
+                            : `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/30">${item.estado === 'compartido' ? 'Compartido' : (item.estado === 'recuperado' ? 'Recuperado' : 'En revisión')}</span>`)
                         : `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">En CineParaCiegos.com</span>`;
 
                     return `
@@ -2465,7 +2466,7 @@
                                     <button type="button" onclick="window.compartirAdminCatalogItem('${pid}', this)"
                                         class="px-3.5 py-2 rounded-xl bg-surface-container hover:bg-white/10 border border-white/15 text-zinc-200 hover:text-white text-xs font-bold flex items-center gap-1.5 transition-all">
                                         <span class="material-symbols-outlined text-[16px] text-accent">ios_share</span>
-                                        <span>Compartir</span>
+                                        <span>${isShared ? 'Recuperar' : 'Compartir'}</span>
                                     </button>
                                 ` : ''}
                                 ${isPublished ? `
@@ -2571,26 +2572,35 @@
             const originalHtml = btnEl.innerHTML;
             btnEl.disabled = true;
             try {
-                const snapshot = await db.collection('usuarios').where('role', '==', 'colaborador').get();
-                const collaborators = snapshot.docs
-                    .map(doc => ({ ...(doc.data() || {}), uid: doc.id }))
-                    .filter(user => user.uid !== item.uid_creador && user.email);
-                if (collaborators.length === 0) {
-                    showToast('No hay otros colaboradores activos para recibir el proyecto.', 'error');
-                    return;
+                let requestBody;
+                if (item.admin_compartido === true) {
+                    if (!confirm(`¿Recuperar "${item.titulo || projectId}" al dashboard del administrador? Se traerán los cambios actuales aunque el colaborador lo haya enviado de nuevo a revisión.`)) return;
+                    requestBody = { action: 'recover' };
+                    btnEl.textContent = 'Recuperando...';
+                } else {
+                    const snapshot = await db.collection('usuarios').where('role', '==', 'colaborador').get();
+                    const collaborators = snapshot.docs
+                        .map(doc => ({ ...(doc.data() || {}), uid: doc.id }))
+                        .filter(user => user.uid !== item.uid_creador && user.email)
+                        .sort((a, b) => String(a.email).localeCompare(String(b.email)));
+                    if (collaborators.length === 0) {
+                        showToast('No hay otros colaboradores activos para recibir el proyecto.', 'error');
+                        return;
+                    }
+
+                    const choices = collaborators
+                        .map((user, index) => `${index + 1}. ${String(user.email).replace(/[\r\n]/g, ' ')}`)
+                        .join('\n');
+                    const selection = prompt(`Colaboradores actuales:\n${choices}\n\nEscribe el número del nuevo propietario:`);
+                    if (selection === null) return;
+                    if (!/^\d+$/.test(selection.trim())) throw new Error('Selecciona el número de un colaborador de la lista.');
+                    const recipient = collaborators[Number(selection.trim()) - 1];
+                    if (!recipient) throw new Error('El número seleccionado no corresponde a un colaborador.');
+                    if (!confirm(`¿Transferir "${item.titulo || projectId}" a ${recipient.email}? El proyecto seguirá visible en el panel del administrador.`)) return;
+                    requestBody = { action: 'share', recipient_uid: recipient.uid, current_owner_uid: item.uid_creador };
+                    btnEl.textContent = 'Compartiendo...';
                 }
 
-                const choices = collaborators
-                    .map((user, index) => `${index + 1}. ${String(user.email).replace(/[\r\n]/g, ' ')}`)
-                    .join('\n');
-                const selection = prompt(`Colaboradores actuales:\n${choices}\n\nEscribe el número del nuevo propietario:`);
-                if (selection === null) return;
-                if (!/^\d+$/.test(selection.trim())) throw new Error('Selecciona el número de un colaborador de la lista.');
-                const recipient = collaborators[Number(selection.trim()) - 1];
-                if (!recipient) throw new Error('El número seleccionado no corresponde a un colaborador.');
-                if (!confirm(`¿Transferir "${item.titulo || projectId}" de ${item.email_creador || 'su propietario actual'} a ${recipient.email}? El proyecto dejará el dashboard actual, no se duplicará y conservará su estado de publicación.`)) return;
-
-                btnEl.textContent = 'Compartiendo...';
                 const idToken = await auth.currentUser.getIdToken(true);
                 const response = await fetch(`${FLASK_API}/api/admin/catalogo/${encodeURIComponent(projectId)}/transferir`, {
                     method: 'POST',
@@ -2598,11 +2608,11 @@
                         'Authorization': `Bearer ${idToken}`,
                         'Content-Type': 'application/json'
                     },
-                    body: JSON.stringify({ recipient_uid: recipient.uid })
+                    body: JSON.stringify(requestBody)
                 });
                 const data = await response.json().catch(() => ({}));
                 if (!response.ok) throw new Error(data.message || `Error (${response.status})`);
-                showToast(data.message || 'Proyecto transferido al nuevo colaborador.', 'success');
+                showToast(data.message || 'Se actualizó el propietario del proyecto.', 'success');
                 if (data.warning) showToast(data.warning, 'info');
                 await loadCatalogoQueueRealtime();
             } catch (error) {
