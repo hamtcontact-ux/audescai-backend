@@ -22,5 +22,5 @@ jobs:
             exit 1
           fi
           curl -sS --fail-with-body -X POST \
-            "http://201.58.102.108:8000/api/v1/deploy?uuid=kyygxw6qtl48p0sni0tvqmcz&force=false" \
+            "https://coolify.audescai.tech/api/v1/deploy?uuid=kyygxw6qtl48p0sni0tvqmcz&force=false" \
             -H "Authorization: Bearer $COOLIFY_TOKEN"
