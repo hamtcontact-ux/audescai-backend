@@ -2215,12 +2215,37 @@
                     .replace(/'/g, '&#39;');
             }
 
+            async function syncColaServidorAFirestoreDash() {
+                if (!auth.currentUser) return;
+                try {
+                    const idToken = await auth.currentUser.getIdToken();
+                    const r = await fetch(`${FLASK_API}/api/admin/catalogo/cola`, {
+                        headers: { 'Authorization': `Bearer ${idToken}` }
+                    });
+                    if (!r.ok) return;
+                    const data = await r.json();
+                    const items = Array.isArray(data.items) ? data.items : [];
+                    for (const it of items) {
+                        if (!it.proyecto_id) continue;
+                        const ref = db.collection('catalogo_peliculas').doc(it.proyecto_id);
+                        const snap = await ref.get();
+                        if (!snap.exists || (it.estado === 'en_revision' && snap.data()?.estado !== 'publicada' && !snap.data()?.titulo)) {
+                            await ref.set({
+                                ...it,
+                                updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+                            }, { merge: true });
+                        }
+                    }
+                } catch (_) {}
+            }
+
             function loadAdminColaboradoresDashboard() {
                 const sec = document.getElementById('admin-colaboradores-section');
                 const listEl = document.getElementById('dash-admin-colab-list');
                 const countEl = document.getElementById('dash-admin-colab-count');
                 if (!sec || !listEl) return;
                 sec.classList.remove('hidden');
+                syncColaServidorAFirestoreDash();
 
                 db.collection('catalogo_peliculas').onSnapshot((snap) => {
                     const items = [];
@@ -2394,10 +2419,11 @@
 
                 if (isSuper) {
                     dashPubAdminFormatBox?.classList.remove('hidden');
+                    document.getElementById('dash-pub-audio-box')?.classList.remove('hidden');
+                    document.getElementById('dash-colab-project-note')?.classList.add('hidden');
                     dashPubRightsWrap?.classList.add('hidden');
                     if (dashPubRightsCheck) dashPubRightsCheck.required = false;
                     if (dashPubAudioFile) dashPubAudioFile.accept = '.mp3,.wav,.mp4,audio/mpeg,audio/wav,video/mp4';
-                    if (dashPubAudioLabel) dashPubAudioLabel.textContent = 'Audio Audiodescrito (.MP3 .wav .mp4) *';
                     if (dashPubSubmitLabel) dashPubSubmitLabel.textContent = 'Publicar en CineParaCiegos.com';
                     const fmtVideo = document.getElementById('dash-fmt-video');
                     const fmtAudio = document.getElementById('dash-fmt-audio');
@@ -2405,13 +2431,13 @@
                     else if (fmtAudio) fmtAudio.checked = true;
                 } else {
                     dashPubAdminFormatBox?.classList.add('hidden');
+                    document.getElementById('dash-pub-audio-box')?.classList.add('hidden');
+                    document.getElementById('dash-colab-project-note')?.classList.remove('hidden');
                     dashPubRightsWrap?.classList.remove('hidden');
                     if (dashPubRightsCheck) {
                         dashPubRightsCheck.required = true;
                         dashPubRightsCheck.checked = Boolean(proj.acepta_derechos_autor);
                     }
-                    if (dashPubAudioFile) dashPubAudioFile.accept = '.mp3,.wav,audio/mpeg,audio/wav';
-                    if (dashPubAudioLabel) dashPubAudioLabel.textContent = 'Audio Audiodescrito (.MP3 .wav) *';
                     if (dashPubSubmitLabel) dashPubSubmitLabel.textContent = 'Enviar a revisión para publicar';
                 }
 
@@ -2617,17 +2643,21 @@
 
                 <!-- Opción exclusiva del Administrador al publicar proyectos en CineParaCiegos.com -->
                 <div id="dash-pub-admin-format-box" class="hidden p-3.5 rounded-xl bg-primary/10 border border-primary/30 space-y-2">
-                    <p class="font-bold text-white">Formato de publicación en CineParaCiegos.com (Administrador):</p>
+                    <p class="font-bold text-white">Formato de publicación en CineParaCiegos.com:</p>
                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                        <label class="flex items-center gap-2 p-2.5 rounded-xl bg-black/30 border border-white/10 cursor-pointer hover:border-accent">
-                            <input type="radio" name="dash_admin_formato" id="dash-fmt-audio" value="audio" checked />
-                            <span><strong>Solo Audio (.MP3)</strong> · Ligero 96k</span>
+                        <label class="flex items-start gap-2 p-2.5 rounded-xl bg-black/30 border border-white/10 cursor-pointer hover:border-accent">
+                            <input type="radio" name="dash_admin_formato" id="dash-fmt-audio" value="audio" checked class="mt-0.5" />
+                            <span><strong>Solo Audio (.MP3 + Portada)</strong><br><span class="text-[10px] text-zinc-400">Audio original del video + pista de audiodescripción</span></span>
                         </label>
-                        <label class="flex items-center gap-2 p-2.5 rounded-xl bg-black/30 border border-white/10 cursor-pointer hover:border-primary">
-                            <input type="radio" name="dash_admin_formato" id="dash-fmt-video" value="video" />
-                            <span><strong>Video Completo (.MP4)</strong> · Streaming</span>
+                        <label class="flex items-start gap-2 p-2.5 rounded-xl bg-black/30 border border-white/10 cursor-pointer hover:border-primary">
+                            <input type="radio" name="dash_admin_formato" id="dash-fmt-video" value="video" class="mt-0.5" />
+                            <span><strong>Video (.MP4 + Control AD)</strong><br><span class="text-[10px] text-zinc-400">AD activada por defecto y botón para activarla/desactivarla</span></span>
                         </label>
                     </div>
+                </div>
+
+                <div id="dash-colab-project-note" class="p-3 rounded-xl bg-cyan-500/10 border border-cyan-500/25 text-[11px] text-cyan-200 leading-relaxed">
+                    Se enviará a revisión <strong>tu proyecto completo</strong> (con su video y sus pistas de audiodescripción sincronizadas) junto con la información de este formulario.
                 </div>
 
                 <!-- Portada WebP -->
@@ -2648,15 +2678,15 @@
                         class="w-full bg-surface-container-high border border-white/10 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-primary" />
                 </div>
 
-                <!-- Audio Audiodescrito -->
-                <div class="p-3.5 rounded-xl bg-white/[0.03] border border-dashed border-white/15 space-y-2">
+                <!-- Archivo multimedia personalizado (solo visible para Administrador, opcional) -->
+                <div id="dash-pub-audio-box" class="hidden p-3.5 rounded-xl bg-white/[0.03] border border-dashed border-white/15 space-y-2">
                     <div class="flex flex-wrap items-center justify-between gap-2">
-                        <label for="dash-pub-audio-file" id="dash-pub-audio-label" class="font-semibold text-white">Audio Audiodescrito (.MP3 .wav) *</label>
-                        <span class="text-[10px] text-emerald-400 font-semibold">Por defecto usa la audiodescripción de tu proyecto</span>
+                        <label for="dash-pub-audio-file" id="dash-pub-audio-label" class="font-semibold text-white">Archivo multimedia personalizado (opcional)</label>
+                        <span class="text-[10px] text-emerald-400 font-semibold">Deja vacío para generar automáticamente desde el proyecto</span>
                     </div>
-                    <input id="dash-pub-audio-file" type="file" accept=".mp3,.wav,audio/mpeg,audio/wav"
+                    <input id="dash-pub-audio-file" type="file" accept=".mp3,.wav,.mp4,audio/mpeg,audio/wav,video/mp4"
                         class="block w-full text-xs text-zinc-300 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-surface-container-highest file:text-white hover:file:bg-primary cursor-pointer" />
-                    <input id="dash-pub-audio-url" type="url" placeholder="O pega la URL directa del archivo MP3 (opcional si usas el audio del proyecto)"
+                    <input id="dash-pub-audio-url" type="url" placeholder="O pega una URL directa (opcional)"
                         class="w-full bg-surface-container-high border border-white/10 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-primary" />
                 </div>
 

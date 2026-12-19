@@ -223,6 +223,58 @@
                         <div class="p-6 text-center text-xs text-zinc-500">Aún no hay obras publicadas en CineParaCiegos.com.</div>
                     </div>
                 </section>
+
+                <!-- GESTIÓN DE PERFILES INDEPENDIENTES EN CINEPARACIEGOS.COM (COLABORADORES Y EQUIPO) -->
+                <section class="glass-panel rounded-2xl p-6 border border-white/10 space-y-5">
+                    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-white/10">
+                        <div>
+                            <div class="flex items-center gap-2">
+                                <span class="material-symbols-outlined text-amber-400 text-[22px]">groups</span>
+                                <h3 class="text-base font-bold text-white">Perfiles Independientes en CineParaCiegos.com</h3>
+                            </div>
+                            <p class="text-xs text-zinc-400 mt-0.5">
+                                Agrega o elimina uno por uno los perfiles de colaboradores e integrantes que aparecen al pie de CineParaCiegos.com (foto en máscara circular, nombre, título y descripción breve).
+                            </p>
+                        </div>
+                        <span id="admin-perfiles-count" class="text-xs font-mono text-amber-300 font-semibold">0 perfiles</span>
+                    </div>
+
+                    <form id="admin-perfil-form" class="p-4 rounded-2xl bg-surface-container-high/50 border border-white/10 space-y-3 text-xs">
+                        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                            <div>
+                                <label for="apf-foto-file" class="block font-semibold text-white mb-1">Foto o imagen (circular)</label>
+                                <input id="apf-foto-file" type="file" accept="image/webp,image/jpeg,image/png,image/avif"
+                                    class="block w-full text-zinc-300 file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-primary/20 file:text-primary hover:file:bg-primary/30 cursor-pointer" />
+                            </div>
+                            <div>
+                                <label for="apf-nombre" class="block font-semibold text-white mb-1">Nombre *</label>
+                                <input id="apf-nombre" type="text" required maxlength="90" placeholder="Ej: Ana Martínez"
+                                    class="w-full bg-surface-container border border-white/10 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-primary" />
+                            </div>
+                            <div>
+                                <label for="apf-titulo" class="block font-semibold text-white mb-1">Título / Rol *</label>
+                                <input id="apf-titulo" type="text" required maxlength="90" placeholder="Ej: Colaboradora de Audiodescripción"
+                                    class="w-full bg-surface-container border border-white/10 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-primary" />
+                            </div>
+                        </div>
+                        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+                            <div class="sm:col-span-2">
+                                <label for="apf-descripcion" class="block font-semibold text-white mb-1">Descripción breve *</label>
+                                <input id="apf-descripcion" type="text" required maxlength="240" placeholder="Breve reseña o participación en el proyecto..."
+                                    class="w-full bg-surface-container border border-white/10 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-primary" />
+                            </div>
+                            <button type="submit" id="apf-submit-btn"
+                                class="px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-black font-extrabold text-xs flex items-center justify-center gap-1.5 transition-all">
+                                <span class="material-symbols-outlined text-[16px]">person_add</span>
+                                <span>Agregar perfil</span>
+                            </button>
+                        </div>
+                    </form>
+
+                    <div id="admin-perfiles-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                        <div class="col-span-full p-4 text-center text-xs text-zinc-500">Cargando perfiles...</div>
+                    </div>
+                </section>
             </div>
 
             <!-- VISTA 1: PANEL GENERAL (STATS, RENTABILIDAD, IA, USUARIOS) -->
@@ -2248,7 +2300,99 @@
 
         let catalogoItemsCache = new Map();
 
+        async function syncColaServidorAFirestoreAdmin() {
+            if (!auth.currentUser) return;
+            try {
+                const idToken = await auth.currentUser.getIdToken();
+                const r = await fetch(`${FLASK_API}/api/admin/catalogo/cola`, {
+                    headers: { 'Authorization': `Bearer ${idToken}` }
+                });
+                if (!r.ok) return;
+                const data = await r.json();
+                const items = Array.isArray(data.items) ? data.items : [];
+                for (const it of items) {
+                    if (!it.proyecto_id) continue;
+                    const ref = db.collection('catalogo_peliculas').doc(it.proyecto_id);
+                    const snap = await ref.get();
+                    if (!snap.exists || (it.estado === 'en_revision' && snap.data()?.estado !== 'publicada' && !snap.data()?.titulo)) {
+                        await ref.set({
+                            ...it,
+                            updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+                        }, { merge: true });
+                    }
+                }
+            } catch (_) {}
+        }
+
+        async function loadAdminPerfilesCatalogo() {
+            const gridEl = document.getElementById('admin-perfiles-grid');
+            const cntEl = document.getElementById('admin-perfiles-count');
+            if (!gridEl) return;
+            try {
+                const r = await fetch(`${FLASK_API}/api/catalogo/perfiles`);
+                const data = await r.json().catch(() => ({}));
+                const list = Array.isArray(data.perfiles) ? data.perfiles : [];
+                if (cntEl) cntEl.textContent = `${list.length} ${list.length === 1 ? 'perfil' : 'perfiles'}`;
+                if (list.length === 0) {
+                    gridEl.innerHTML = `<div class="col-span-full p-6 text-center text-xs text-zinc-500">Aún no has agregado perfiles al pie de CineParaCiegos.com.</div>`;
+                    return;
+                }
+                gridEl.innerHTML = list.map(pf => {
+                    const pid = escapeHtmlSafe(pf.id);
+                    const nom = escapeHtmlSafe(pf.nombre);
+                    const tit = escapeHtmlSafe(pf.titulo);
+                    const desc = escapeHtmlSafe(pf.descripcion);
+                    const ini = escapeHtmlSafe((pf.nombre || 'C').trim().slice(0, 2).toUpperCase());
+                    const imgHtml = pf.foto_url
+                        ? `<img src="${escapeHtmlSafe(pf.foto_url)}" alt="${nom}" class="w-20 h-20 rounded-full object-cover border-2 border-amber-400/50 mx-auto shadow-md" />`
+                        : `<div class="w-20 h-20 rounded-full bg-amber-500/15 border-2 border-amber-400/40 text-amber-300 font-extrabold text-lg flex items-center justify-center mx-auto">${ini}</div>`;
+                    return `
+                        <div class="p-4 rounded-2xl bg-surface-container-high/60 border border-white/10 text-center flex flex-col justify-between gap-3">
+                            <div class="space-y-2">
+                                ${imgHtml}
+                                <div>
+                                    <h4 class="text-sm font-bold text-white">${nom}</h4>
+                                    <p class="text-[11px] font-semibold text-amber-400">${tit}</p>
+                                </div>
+                                <p class="text-xs text-zinc-400 leading-relaxed">${desc}</p>
+                            </div>
+                            <button type="button" onclick="window.eliminarPerfilCatalogoAdmin('${pid}', this)"
+                                class="w-full py-1.5 rounded-xl bg-red-950/50 hover:bg-red-900/60 border border-red-700/30 text-red-300 hover:text-white text-[11px] font-bold transition-colors">
+                                Eliminar perfil
+                            </button>
+                        </div>
+                    `;
+                }).join('');
+            } catch (_) {
+                gridEl.innerHTML = `<div class="col-span-full p-4 text-center text-xs text-zinc-500">No se pudieron cargar los perfiles.</div>`;
+            }
+        }
+
+        window.eliminarPerfilCatalogoAdmin = async function(perfilId, btnEl) {
+            if (!auth.currentUser) return;
+            if (!confirm('¿Eliminar este perfil de CineParaCiegos.com?')) return;
+            btnEl.disabled = true;
+            btnEl.textContent = 'Eliminando...';
+            try {
+                const idToken = await auth.currentUser.getIdToken(true);
+                const r = await fetch(`${FLASK_API}/api/admin/catalogo/perfiles/${encodeURIComponent(perfilId)}`, {
+                    method: 'DELETE',
+                    headers: { 'Authorization': `Bearer ${idToken}` }
+                });
+                const d = await r.json().catch(() => ({}));
+                if (!r.ok) throw new Error(d.message || 'No se pudo eliminar');
+                showToast('Perfil eliminado.', 'info');
+                loadAdminPerfilesCatalogo();
+            } catch (err) {
+                showToast(err.message || 'Error al eliminar perfil.', 'error');
+                btnEl.disabled = false;
+                btnEl.textContent = 'Eliminar perfil';
+            }
+        };
+
         function loadCatalogoQueueRealtime() {
+            syncColaServidorAFirestoreAdmin();
+            loadAdminPerfilesCatalogo();
             const pendingListEl = document.getElementById('catalogo-pending-list');
             const publishedListEl = document.getElementById('catalogo-published-list');
             const tabBadge = document.getElementById('tab-queue-count-badge');
@@ -2534,6 +2678,47 @@
                     submitBtn.innerHTML = origBtn;
                 }
             });
+
+            const apfForm = document.getElementById('admin-perfil-form');
+            apfForm?.addEventListener('submit', async (e) => {
+                e.preventDefault();
+                if (!auth.currentUser) return;
+                const nombre = (document.getElementById('apf-nombre')?.value || '').trim();
+                const titulo = (document.getElementById('apf-titulo')?.value || '').trim();
+                const descripcion = (document.getElementById('apf-descripcion')?.value || '').trim();
+                const fotoFile = document.getElementById('apf-foto-file')?.files?.[0];
+                if (!nombre || !titulo || !descripcion) {
+                    showToast('Completa Nombre, Título y Descripción breve.', 'warn');
+                    return;
+                }
+                const btn = document.getElementById('apf-submit-btn');
+                const orig = btn.innerHTML;
+                btn.disabled = true;
+                btn.textContent = 'Guardando...';
+                try {
+                    const idToken = await auth.currentUser.getIdToken(true);
+                    const fd = new FormData();
+                    fd.append('nombre', nombre);
+                    fd.append('titulo', titulo);
+                    fd.append('descripcion', descripcion);
+                    if (fotoFile) fd.append('foto', fotoFile);
+                    const r = await fetch(`${FLASK_API}/api/admin/catalogo/perfiles`, {
+                        method: 'POST',
+                        headers: { 'Authorization': `Bearer ${idToken}` },
+                        body: fd
+                    });
+                    const d = await r.json().catch(() => ({}));
+                    if (!r.ok) throw new Error(d.message || 'Error guardando perfil');
+                    apfForm.reset();
+                    showToast(d.message || 'Perfil agregado a CineParaCiegos.com.', 'success');
+                    loadAdminPerfilesCatalogo();
+                } catch (err) {
+                    showToast(err.message || 'No se pudo agregar el perfil.', 'error');
+                } finally {
+                    btn.disabled = false;
+                    btn.innerHTML = orig;
+                }
+            });
         });
 
 </script>
@@ -2591,18 +2776,18 @@
                         <span>Formato a publicar en CineParaCiegos.com (Opción de Administrador)</span>
                     </p>
                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                        <label class="flex items-center gap-2 p-2.5 rounded-xl bg-black/30 border border-white/10 cursor-pointer hover:border-accent">
-                            <input type="radio" name="acf_formato_pub" id="acf-fmt-audio" value="audio" checked class="text-primary focus:ring-primary" />
+                        <label class="flex items-start gap-2 p-2.5 rounded-xl bg-black/30 border border-white/10 cursor-pointer hover:border-accent">
+                            <input type="radio" name="acf_formato_pub" id="acf-fmt-audio" value="audio" checked class="mt-0.5 text-primary focus:ring-primary" />
                             <div>
-                                <span class="font-bold text-white block">Solo Audio (.MP3 ligero)</span>
-                                <span class="text-[10px] text-zinc-400">Mezcla audiodescrita 96 kbps</span>
+                                <span class="font-bold text-white block">Solo Audio (.MP3 + Portada)</span>
+                                <span class="text-[10px] text-zinc-400">Audio original del video + pista de audiodescripción</span>
                             </div>
                         </label>
-                        <label class="flex items-center gap-2 p-2.5 rounded-xl bg-black/30 border border-white/10 cursor-pointer hover:border-primary">
-                            <input type="radio" name="acf_formato_pub" id="acf-fmt-video" value="video" class="text-primary focus:ring-primary" />
+                        <label class="flex items-start gap-2 p-2.5 rounded-xl bg-black/30 border border-white/10 cursor-pointer hover:border-primary">
+                            <input type="radio" name="acf_formato_pub" id="acf-fmt-video" value="video" class="mt-0.5 text-primary focus:ring-primary" />
                             <div>
-                                <span class="font-bold text-white block">Video Completo (.MP4)</span>
-                                <span class="text-[10px] text-zinc-400">Video 720p + pista audiodescrita</span>
+                                <span class="font-bold text-white block">Video (.MP4 + Control AD)</span>
+                                <span class="text-[10px] text-zinc-400">AD activada por defecto y botón para activarla o desactivarla</span>
                             </div>
                         </label>
                     </div>

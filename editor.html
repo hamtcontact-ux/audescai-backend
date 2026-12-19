@@ -506,14 +506,20 @@
                                 <span id="export-publish-menu-label">Enviar al Administrador</span>
                             </button>
                             <button
-                                class="w-full text-left px-4 py-3 text-sm text-on-surface hover:bg-white/5 transition-colors flex items-center gap-2"
-                                id="export-mp3-btn">
-                                <span class="material-symbols-outlined text-primary text-[18px]">audio_file</span>
-                                Descargar audiodescripción IA (.mp3)
+                                class="w-full text-left px-4 py-3 text-sm text-on-surface hover:bg-white/5 transition-colors flex items-center gap-2 border-b border-white/5"
+                                id="export-mp4-btn" type="button">
+                                <span class="material-symbols-outlined text-primary text-[18px]">movie</span>
+                                Descargar video audiodescrito (.mp4)
                             </button>
                             <button
                                 class="w-full text-left px-4 py-3 text-sm text-on-surface hover:bg-white/5 transition-colors flex items-center gap-2"
-                                id="export-srt-btn">
+                                id="export-mp3-btn" type="button">
+                                <span class="material-symbols-outlined text-primary text-[18px]">audio_file</span>
+                                Descargar solo audiodescripción (.mp3)
+                            </button>
+                            <button
+                                class="w-full text-left px-4 py-3 text-sm text-on-surface hover:bg-white/5 transition-colors flex items-center gap-2"
+                                id="export-srt-btn" type="button">
                                 <span class="material-symbols-outlined text-primary text-[18px]">subtitles</span>
                                 Descargar guión técnico (.srt)
                             </button>
@@ -1008,10 +1014,10 @@
                 <div
                     class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-accent/10 border border-accent/30 text-accent text-xs font-bold">
                     <span class="w-2 h-2 rounded-full bg-accent animate-ping"></span>
-                    <span>Renderizado de Audio en Proceso</span>
+                    <span id="render-overlay-badge">Exportación en Proceso</span>
                 </div>
-                <h3 class="text-lg font-black text-white">Consolidando y Mezclando Audio IA</h3>
-                <p class="text-xs text-zinc-300 font-medium">Exportando pistas maestras sincronizadas con precisión de
+                <h3 id="render-overlay-title" class="text-lg font-black text-white">Consolidando y Mezclando Audio IA</h3>
+                <p id="render-overlay-subtitle" class="text-xs text-zinc-300 font-medium">Exportando pistas maestras sincronizadas con precisión de
                     milisegundos...</p>
             </div>
 
@@ -1137,19 +1143,23 @@
                         class="w-full bg-surface-container-high border border-white/10 rounded-xl p-3 text-white placeholder-zinc-500 focus:outline-none focus:border-primary resize-none"></textarea>
                 </div>
 
-                <!-- Opción exclusiva del Administrador: Solo Audio MP3 o Video MP4 Completo -->
+                <!-- Opción exclusiva del Administrador: Solo Audio MP3 (audio original + AD) o Video MP4 con AD activable -->
                 <div id="editor-admin-format-box" class="hidden p-3.5 rounded-xl bg-primary/10 border border-primary/30 space-y-2">
-                    <p class="font-bold text-white">Formato a publicar en CineParaCiegos.com (Administrador):</p>
+                    <p class="font-bold text-white">Formato de publicación en CineParaCiegos.com:</p>
                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                        <label class="flex items-center gap-2 p-2.5 rounded-xl bg-black/30 border border-white/10 cursor-pointer">
-                            <input type="radio" name="editor_admin_formato" id="editor-fmt-audio" value="audio" checked />
-                            <span><strong>Solo Audio (.MP3)</strong> · Ligero 96k</span>
+                        <label class="flex items-start gap-2 p-2.5 rounded-xl bg-black/30 border border-white/10 cursor-pointer">
+                            <input type="radio" name="editor_admin_formato" id="editor-fmt-audio" value="audio" checked class="mt-0.5" />
+                            <span><strong>Solo Audio (.MP3 + Portada)</strong><br><span class="text-[10px] text-zinc-400">Audio original del video + pista de audiodescripción</span></span>
                         </label>
-                        <label class="flex items-center gap-2 p-2.5 rounded-xl bg-black/30 border border-white/10 cursor-pointer">
-                            <input type="radio" name="editor_admin_formato" id="editor-fmt-video" value="video" />
-                            <span><strong>Video Completo (.MP4)</strong> · Streaming</span>
+                        <label class="flex items-start gap-2 p-2.5 rounded-xl bg-black/30 border border-white/10 cursor-pointer">
+                            <input type="radio" name="editor_admin_formato" id="editor-fmt-video" value="video" class="mt-0.5" />
+                            <span><strong>Video (.MP4 + Control AD)</strong><br><span class="text-[10px] text-zinc-400">AD activada por defecto y botón para activarla/desactivarla</span></span>
                         </label>
                     </div>
+                </div>
+
+                <div id="editor-colab-project-note" class="p-3 rounded-xl bg-cyan-500/10 border border-cyan-500/25 text-[11px] text-cyan-200 leading-relaxed">
+                    Se enviará a revisión <strong>este proyecto completo</strong> (con su video y sus bloques de audiodescripción sincronizados) junto con la información de este formulario.
                 </div>
 
                 <div class="p-3.5 rounded-xl bg-white/[0.03] border border-dashed border-white/15 space-y-2">
@@ -1169,14 +1179,14 @@
                         class="w-full bg-surface-container-high border border-white/10 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-primary" />
                 </div>
 
-                <div class="p-3.5 rounded-xl bg-white/[0.03] border border-dashed border-white/15 space-y-2">
+                <div id="editor-pub-audio-box" class="hidden p-3.5 rounded-xl bg-white/[0.03] border border-dashed border-white/15 space-y-2">
                     <div class="flex flex-wrap items-center justify-between gap-2">
-                        <label for="publish-audio-file-input" id="publish-audio-label" class="font-semibold text-white">Audio Audiodescrito (.MP3 .wav) *</label>
-                        <span class="text-[10px] text-emerald-400 font-semibold">Por defecto usa la mezcla audiodescrita de este editor</span>
+                        <label for="publish-audio-file-input" id="publish-audio-label" class="font-semibold text-white">Archivo multimedia personalizado (opcional)</label>
+                        <span class="text-[10px] text-emerald-400 font-semibold">Deja vacío para generar automáticamente desde el proyecto</span>
                     </div>
-                    <input id="publish-audio-file-input" type="file" accept=".mp3,.wav,audio/mpeg,audio/wav"
+                    <input id="publish-audio-file-input" type="file" accept=".mp3,.wav,.mp4,audio/mpeg,audio/wav,video/mp4"
                         class="block w-full text-xs text-zinc-300 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-surface-container-highest file:text-white hover:file:bg-primary cursor-pointer" />
-                    <input id="publish-audio-url-input" type="url" placeholder="O pega la URL directa del archivo MP3 (opcional)"
+                    <input id="publish-audio-url-input" type="url" placeholder="O pega una URL directa (opcional)"
                         class="w-full bg-surface-container-high border border-white/10 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-primary" />
                 </div>
 
@@ -1367,6 +1377,7 @@
             const addBlockBtn = document.getElementById('add-block-btn');
             const exportAdvBtn = document.getElementById('export-adv-btn');
             const exportDropdown = document.getElementById('export-dropdown');
+            const exportMp4Btn = document.getElementById('export-mp4-btn');
             const exportMp3Btn = document.getElementById('export-mp3-btn');
             const exportSrtBtn = document.getElementById('export-srt-btn');
             const renderBtn = document.getElementById('render-btn');
@@ -3338,6 +3349,115 @@
                 exportDropdown.classList.add('hidden');
             });
 
+            function configurarTextoRenderOverlay(badgeTxt, tituloTxt, subTxt) {
+                const b = document.getElementById('render-overlay-badge');
+                const t = document.getElementById('render-overlay-title');
+                const s = document.getElementById('render-overlay-subtitle');
+                if (b) b.textContent = badgeTxt;
+                if (t) t.textContent = tituloTxt;
+                if (s) s.textContent = subTxt;
+            }
+
+            exportMp4Btn?.addEventListener('click', async () => {
+                exportDropdown.classList.add('hidden');
+                if (!blocks.length) {
+                    showToast('No hay bloques de audiodescripción para exportar en el video.', 'warn');
+                    return;
+                }
+
+                const uid = getTargetOwnerUid();
+                if (!uid || !id_proyecto) {
+                    showToast('Error de sesión o proyecto no identificado.', 'error');
+                    return;
+                }
+
+                mainVideo.pause();
+                stopAllAudioPool();
+                configurarTextoRenderOverlay(
+                    'Exportación de Video MP4 en Proceso',
+                    'Generando Video MP4 Audiodescrito',
+                    'Integrando el video con su audio original y la pista de audiodescripción en una sola pista...'
+                );
+
+                renderOverlay.classList.remove('hidden');
+                void renderOverlay.offsetWidth;
+                renderOverlay.classList.remove('opacity-0');
+                renderOverlay.classList.add('opacity-100');
+                renderProgressCircle.style.strokeDashoffset = '251.2';
+                renderProgressText.textContent = '0%';
+
+                let fakeProgress = 8;
+                setRenderProgress(fakeProgress);
+                const progressInterval = setInterval(() => {
+                    fakeProgress = Math.min(92, fakeProgress + Math.random() * 6 + 1);
+                    setRenderProgress(fakeProgress);
+                }, 500);
+
+                try {
+                    const projDoc = await db.collection('usuarios').doc(uid).collection('proyectos').doc(id_proyecto).get();
+                    const projData = projDoc.exists ? projDoc.data() : {};
+                    const videoUrl = projData.video_url || mainVideo.src;
+                    const projectName = (projData.name || 'video_audiodescrito').replace(/[^a-zA-Z0-9_\-]/g, '_');
+
+                    if (!videoUrl) {
+                        throw new Error('No se encontró el video del proyecto.');
+                    }
+
+                    await persistData();
+
+                    const payload = {
+                        video_url: videoUrl,
+                        proyecto_id: id_proyecto,
+                        ad_volume: getEffectiveAiVolume(),
+                        bloques: blocks.map(b => ({
+                            id: b.id,
+                            text: b.text || '',
+                            start: Number(b.start || 0),
+                            end: Number(b.end || 0),
+                            voice: b.voice || 'es-MX-JorgeNeural',
+                            rate: b.rate || '+0%'
+                        }))
+                    };
+
+                    const res = await fetch(`${FLASK_API}/exportar-video-mp4`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(payload)
+                    });
+
+                    clearInterval(progressInterval);
+
+                    if (!res.ok) {
+                        let errText = 'No se pudo exportar el video MP4.';
+                        try {
+                            const errJson = await res.json();
+                            errText = errJson.message || errText;
+                        } catch (_) {
+                            errText = await res.text();
+                        }
+                        throw new Error(errText);
+                    }
+
+                    setRenderProgress(100);
+                    await delay(300);
+
+                    const blob = await res.blob();
+                    triggerDownload(blob, `${projectName}_audiodescrito.mp4`);
+
+                    closeRenderOverlay();
+                    showToast('¡Video MP4 audiodescrito descargado con éxito!', 'success');
+
+                    await db.collection('usuarios').doc(uid).collection('proyectos').doc(id_proyecto).update({
+                        status: 'Renderizado'
+                    });
+                } catch (err) {
+                    clearInterval(progressInterval);
+                    closeRenderOverlay();
+                    console.error('Error al exportar MP4:', err);
+                    showToast(`Error al exportar video MP4: ${err.message}`, 'error');
+                }
+            });
+
             exportMp3Btn.addEventListener('click', async () => {
                 exportDropdown.classList.add('hidden');
                 if (!blocks.length) {
@@ -3351,7 +3471,12 @@
                     return;
                 }
 
-                showToast('Renderizando mezcla de audio con los últimos cambios del editor...', 'info', 4000);
+                configurarTextoRenderOverlay(
+                    'Renderizado de Audio en Proceso',
+                    'Consolidando Pista de Audiodescripción (.MP3)',
+                    'Exportando pista de voces sincronizadas con precisión...'
+                );
+                showToast('Preparando pista de audiodescripción (.mp3)...', 'info');
 
                 // Mostrar overlay de progreso
                 renderOverlay.classList.remove('hidden');
@@ -3884,10 +4009,11 @@
 
                 if (isSuper) {
                     adminFmtBox?.classList.remove('hidden');
+                    document.getElementById('editor-pub-audio-box')?.classList.remove('hidden');
+                    document.getElementById('editor-colab-project-note')?.classList.add('hidden');
                     rightsBox?.classList.add('hidden');
                     if (rightsChk) rightsChk.required = false;
                     if (audioFileInp) audioFileInp.accept = '.mp3,.wav,.mp4,audio/mpeg,audio/wav,video/mp4';
-                    if (audioLabelEl) audioLabelEl.textContent = 'Audio Audiodescrito (.MP3 .wav .mp4) *';
                     if (submitTxt) submitTxt.textContent = 'Publicar en CineParaCiegos.com';
                     const fVid = document.getElementById('editor-fmt-video');
                     const fAud = document.getElementById('editor-fmt-audio');
@@ -3895,13 +4021,13 @@
                     else if (fAud) fAud.checked = true;
                 } else {
                     adminFmtBox?.classList.add('hidden');
+                    document.getElementById('editor-pub-audio-box')?.classList.add('hidden');
+                    document.getElementById('editor-colab-project-note')?.classList.remove('hidden');
                     rightsBox?.classList.remove('hidden');
                     if (rightsChk) {
                         rightsChk.required = true;
                         rightsChk.checked = Boolean(meta.acepta_derechos_autor);
                     }
-                    if (audioFileInp) audioFileInp.accept = '.mp3,.wav,audio/mpeg,audio/wav';
-                    if (audioLabelEl) audioLabelEl.textContent = 'Audio Audiodescrito (.MP3 .wav) *';
                     if (submitTxt) submitTxt.textContent = 'Enviar a revisión para publicar';
                 }
 

@@ -1,0 +1,15 @@
+PARA GUARDAR EL ARCHIVO EN LA NUBE DE GIT (ATENTO AL USUARIO, GOOGLE=hamtcontact)
+cmd para coolify.io
+back
+
+C:\Users\Hamt\Desktop\APP AUDIOCINE>git add .
+
+C:\Users\Hamt\Desktop\APP AUDIOCINE>git commit -m "CORRECCION_HTTP_REQUEST"
+C:\Users\Hamt\Desktop\APP AUDIOCINE>git push origin main
+
+
+
+front
+cmd para firebase 
+
+firebase deploy --only hosting

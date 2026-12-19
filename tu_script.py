@@ -3545,7 +3545,7 @@ def api_solicitar_publicacion(project_id):
         }
         _guardar_meta_catalogo(safe_pid, meta_snapshot)
 
-        # 1. Actualizar estado_publicacion='en_revision' y formulario en el proyecto del colaborador usando Firebase Admin SDK / Service Account OAuth2
+        # 1. Actualizar estado_publicacion='en_revision' y datos del formulario en el proyecto del colaborador
         proyecto_revision_fields = {
             "estado_publicacion": "en_revision",
             "titulo_publicacion": titulo,
@@ -3558,10 +3558,14 @@ def api_solicitar_publicacion(project_id):
             "acepta_derechos_autor": True,
             "fecha_solicitud_publicacion": "__SERVER_TIMESTAMP__"
         }
-        firestore_admin_upsert_doc(proj_doc_path, proyecto_revision_fields)
+        if _FIREBASE_ADMIN_HAS_CREDS:
+            firestore_admin_upsert_doc(proj_doc_path, proyecto_revision_fields)
+        else:
+            firestore_upsert_doc(proj_doc_path, proyecto_revision_fields, bearer_token=auth_info["raw_token"])
 
-        # 2. Crear o actualizar catalogo_peliculas/{project_id} EXCLUSIVAMENTE con Firebase Admin SDK / Service Account OAuth2
-        #    (NUNCA se usa el idToken del Colaborador para escribir en catalogo_peliculas)
+        # 2. Crear o actualizar catalogo_peliculas/{project_id} con Firebase Admin SDK / Service Account OAuth2
+        #    (NUNCA se usa el idToken del Colaborador contra catalogo_peliculas; si el servidor aún no tiene Service Account,
+        #     queda persistido en /app/catalogo/meta_{safe_pid}.json y Redis para el panel del Administrador)
         catalogo_doc = {
             "proyecto_id": safe_pid,
             "publicada": False,
@@ -3584,11 +3588,24 @@ def api_solicitar_publicacion(project_id):
             "fecha_solicitud": "__SERVER_TIMESTAMP__",
             "updatedAt": "__SERVER_TIMESTAMP__"
         }
-        firestore_admin_upsert_doc(f"catalogo_peliculas/{safe_pid}", catalogo_doc)
+
+        if not _FIREBASE_ADMIN_HAS_CREDS:
+            _inicializar_firebase_admin(force_reload=True)
+
+        if _FIREBASE_ADMIN_HAS_CREDS:
+            firestore_admin_upsert_doc(f"catalogo_peliculas/{safe_pid}", catalogo_doc)
+        elif is_super:
+            firestore_upsert_doc(f"catalogo_peliculas/{safe_pid}", catalogo_doc, bearer_token=auth_info["raw_token"])
+        else:
+            try:
+                redis_client.hset("catalogo:pending_meta", safe_pid, json.dumps(catalogo_doc, ensure_ascii=False))
+            except Exception:
+                pass
+            print(f"[Catálogo Revisión] Solicitud '{safe_pid}' guardada en cola persistente local para sincronización del Administrador.", flush=True)
 
         return jsonify({
             "status": "success",
-            "message": "Película enviada a revisión correctamente. Te avisaremos en cuanto sea publicada en CineParaCiegos.",
+            "message": "Película enviada a revisión correctamente. Pronto será evaluada para su publicación en CineParaCiegos.",
             "proyecto_id": safe_pid,
             "estado_publicacion": "en_revision",
             "duracion": duracion,
@@ -3772,6 +3789,8 @@ def api_admin_aprobar_catalogo(project_id):
         os.makedirs(CATALOGO_DIR, exist_ok=True)
         final_mp3_path = os.path.join(CATALOGO_DIR, f"{safe_pid}.mp3")
         final_mp4_path = os.path.join(CATALOGO_DIR, f"{safe_pid}.mp4")
+        video_orig_cat_path = os.path.join(CATALOGO_DIR, f"{safe_pid}_video_orig.mp4")
+        ad_only_cat_path = os.path.join(CATALOGO_DIR, f"{safe_pid}_ad_track.mp3")
         final_webp_path = os.path.join(CATALOGO_DIR, f"{safe_pid}.webp")
         preview_webp_path = os.path.join(CATALOGO_DIR, f"{safe_pid}_preview.webp")
 
@@ -3779,6 +3798,8 @@ def api_admin_aprobar_catalogo(project_id):
         tipo_medio = "video" if formato_publicacion == "video" else "audio"
         audio_url_final = ""
         video_url_final = ""
+        ad_track_url_final = ""
+        tiene_ad_separada = False
         duracion_seg_real = 0.0
 
         # A. Si el Administrador subió un archivo propio (.mp3, .wav o .mp4) en el formulario
@@ -3829,43 +3850,54 @@ def api_admin_aprobar_catalogo(project_id):
                     if os.path.exists(cand):
                         duracion_seg_real = detectar_duracion_segundos(cand)
 
-        # C. Exportación automática desde el proyecto de AudescAI ( Video MP4 completo vs Solo Audio MP3 )
+        # C. Exportación automática desde el proyecto de AudescAI:
+        #    - Si elige VIDEO: entrega AMBOS archivos separados (video original + pista de audiodescripción sincronizada)
+        #      para que en cineparaciegos.com la audiodescripción venga ACTIVADA por defecto y cualquier usuario pueda activarla o desactivarla.
+        #    - Si elige SOLO AUDIO: mezcla (audio original del video + pista MP3 de audiodescripción) en un solo MP3 con portada.
         else:
             if tipo_medio == "video":
-                duracion_seg_real = generar_mp4_catalogo(
+                duracion_seg_real = preparar_video_original_y_pista_ad_catalogo(
                     safe_pid,
                     insumos["video_url"],
                     insumos["bloques"],
                     insumos["ad_volume"],
-                    final_mp4_path
+                    video_orig_cat_path,
+                    ad_only_cat_path
                 )
-                video_url_final = f"{PUBLIC_API_URL}/api/catalogo/media/{safe_pid}.mp4?v={ts_now}"
+                video_url_final = f"{PUBLIC_API_URL}/api/catalogo/media/{safe_pid}_video_orig.mp4?v={ts_now}"
+                ad_track_url_final = f"{PUBLIC_API_URL}/api/catalogo/media/{safe_pid}_ad_track.mp3?v={ts_now}"
+                tiene_ad_separada = True
+                # Generar también el MP3 mezclado (audio original + audiodescripción) como respaldo accesible
                 try:
-                    convertir_audio_a_mp3_catalogo(final_mp4_path, final_mp3_path, bitrate="96k")
-                    audio_url_final = f"{PUBLIC_API_URL}/api/catalogo/media/{safe_pid}.mp3?v={ts_now}"
-                except Exception:
-                    pass
-            else:
-                if insumos["custom_audio_local"] and os.path.exists(insumos["custom_audio_local"]):
-                    shutil.copy2(insumos["custom_audio_local"], final_mp3_path)
-                    duracion_seg_real = detectar_duracion_segundos(final_mp3_path)
-                else:
-                    duracion_seg_real = generar_mp3_ligero_catalogo(
+                    generar_mp3_ligero_catalogo(
                         safe_pid,
                         insumos["video_url"],
                         insumos["bloques"],
                         insumos["ad_volume"],
                         final_mp3_path
                     )
-                    if duracion_seg_real <= 0:
-                        duracion_seg_real = detectar_duracion_segundos(final_mp3_path)
+                    audio_url_final = f"{PUBLIC_API_URL}/api/catalogo/media/{safe_pid}.mp3?v={ts_now}"
+                except Exception as e_mix_bk:
+                    print(f"[Aprobar Catálogo] Aviso generando MP3 mezclado complementario: {e_mix_bk}", flush=True)
+            else:
+                # SOLO AUDIO MP3 CON PORTADA = (Audio original del video + Pista de audiodescripción mezclados)
+                duracion_seg_real = generar_mp3_ligero_catalogo(
+                    safe_pid,
+                    insumos["video_url"],
+                    insumos["bloques"],
+                    insumos["ad_volume"],
+                    final_mp3_path
+                )
+                if duracion_seg_real <= 0:
+                    duracion_seg_real = detectar_duracion_segundos(final_mp3_path)
                 audio_url_final = f"{PUBLIC_API_URL}/api/catalogo/media/{safe_pid}.mp3?v={ts_now}"
-                # Si antes estaba publicado como video y ahora el Admin eligió Solo Audio, limpiar el MP4 público
-                if os.path.exists(final_mp4_path):
-                    try:
-                        os.remove(final_mp4_path)
-                    except Exception:
-                        pass
+                # Limpiar archivos de video públicos previos si antes estuvo publicado como video
+                for old_v in (final_mp4_path, video_orig_cat_path, ad_only_cat_path):
+                    if os.path.exists(old_v):
+                        try:
+                            os.remove(old_v)
+                        except Exception:
+                            pass
 
         # Duración autodetectada obligatoria para mostrar en CineParaCiegos.com
         dur_auto_txt = formatear_duracion_humana_catalogo(duracion_seg_real)
@@ -3875,7 +3907,10 @@ def api_admin_aprobar_catalogo(project_id):
             duracion = insumos["duracion"] or "Audio AD"
 
         # 2. Generar portada /app/catalogo/{project_id}.webp (~100-200 KB)
-        local_video_for_cover = final_mp4_path if os.path.exists(final_mp4_path) else _resolver_video_local_proyecto(safe_pid, insumos["video_url"])
+        local_video_for_cover = (
+            video_orig_cat_path if os.path.exists(video_orig_cat_path)
+            else (final_mp4_path if os.path.exists(final_mp4_path) else _resolver_video_local_proyecto(safe_pid, insumos["video_url"]))
+        )
         if portada_bytes or portada_url_input:
             optimizar_portada_a_webp(
                 final_webp_path,
@@ -3913,9 +3948,14 @@ def api_admin_aprobar_catalogo(project_id):
             "anio": datetime.now(timezone.utc).year,
             "audio_url": audio_url_final,
             "video_url": video_url_final,
+            "ad_track_url": ad_track_url_final,
+            "tiene_ad_separada": tiene_ad_separada,
             "portada_url": portada_url,
             "mp3_size_bytes": os.path.getsize(final_mp3_path) if os.path.exists(final_mp3_path) else 0,
-            "mp4_size_bytes": os.path.getsize(final_mp4_path) if os.path.exists(final_mp4_path) else 0,
+            "mp4_size_bytes": (
+                os.path.getsize(video_orig_cat_path) if os.path.exists(video_orig_cat_path)
+                else (os.path.getsize(final_mp4_path) if os.path.exists(final_mp4_path) else 0)
+            ),
             "webp_size_bytes": os.path.getsize(final_webp_path) if os.path.exists(final_webp_path) else 0,
             "fecha_publicacion": "__SERVER_TIMESTAMP__",
             "updatedAt": "__SERVER_TIMESTAMP__"
@@ -3963,10 +4003,16 @@ def api_admin_aprobar_catalogo(project_id):
             "tipo_medio": tipo_medio,
             "audio_url": audio_url_final,
             "video_url": video_url_final,
+            "ad_track_url": ad_track_url_final,
+            "tiene_ad_separada": tiene_ad_separada,
             "portada_url": portada_url,
             "published_at": ts_now
         })
         _guardar_meta_catalogo(safe_pid, meta)
+        try:
+            redis_client.hdel("catalogo:pending_meta", safe_pid)
+        except Exception:
+            pass
 
         return jsonify({
             "status": "success",
@@ -3978,6 +4024,8 @@ def api_admin_aprobar_catalogo(project_id):
             "anio": datetime.now(timezone.utc).year,
             "audio_url": audio_url_final,
             "video_url": video_url_final,
+            "ad_track_url": ad_track_url_final,
+            "tiene_ad_separada": tiene_ad_separada,
             "portada_url": portada_url
         }), 200
 
@@ -4013,7 +4061,7 @@ def api_admin_quitar_catalogo(project_id):
         insumos = _resolver_insumos_proyecto_catalogo(safe_pid, auth_info["raw_token"])
 
         if eliminar_definitivo:
-            for ext in (".mp3", ".mp4", ".webp", "_preview.mp3", "_preview.webp", "_custom_ad.mp3"):
+            for ext in (".mp3", ".mp4", "_video_orig.mp4", "_ad_track.mp3", ".webp", "_preview.mp3", "_preview.webp", "_custom_ad.mp3"):
                 fp = os.path.join(CATALOGO_DIR, f"{safe_pid}{ext}")
                 if os.path.exists(fp):
                     try:
@@ -4336,6 +4384,398 @@ def serve_catalogo_media(filename):
     else:
         resp.headers['Cache-Control'] = 'no-cache'
     return resp
+
+
+# ==============================================================================
+# EXPORTACIÓN DIRECTA DE VIDEO .MP4 AUDIODESCRITO (VIDEO + AUDIO ORIGINAL + AD EN UNA SOLA PISTA)
+# ==============================================================================
+@app.route('/exportar-video-mp4', methods=['POST', 'OPTIONS'])
+def api_exportar_video_mp4():
+    """
+    Exporta y descarga un archivo .MP4 único que combina:
+    - Imagen del video original
+    - Audio original del video + pista de audiodescripción IA mezclados en UNA SOLA pista de audio AAC
+    """
+    if request.method == 'OPTIONS':
+        resp = Response()
+        resp.headers['Access-Control-Allow-Origin'] = '*'
+        resp.headers['Access-Control-Allow-Methods'] = 'POST, OPTIONS'
+        resp.headers['Access-Control-Allow-Headers'] = '*'
+        return resp
+
+    data = request.json or {}
+    video_url = (data.get("video_url") or "").strip()
+    proyecto_id = (data.get("proyecto_id") or "").strip()
+    bloques_editados = data.get("bloques") if isinstance(data.get("bloques"), list) else []
+    try:
+        ad_volume = max(0.0, min(2.0, float(data.get("ad_volume", 1.0))))
+    except (TypeError, ValueError):
+        ad_volume = 1.0
+
+    if not video_url or not proyecto_id:
+        return jsonify({"status": "error", "message": "Faltan datos del proyecto para exportar el video MP4."}), 400
+
+    safe_pid = _sanitizar_project_id(proyecto_id)
+    export_mp4_path = os.path.join(TEMP_DIR, f"{safe_pid}_audiodescrito_export.mp4")
+
+    try:
+        generar_mp4_catalogo(
+            safe_pid,
+            video_url,
+            bloques_editados,
+            ad_volume,
+            export_mp4_path
+        )
+        if not os.path.exists(export_mp4_path) or os.path.getsize(export_mp4_path) < 1000:
+            return jsonify({"status": "error", "message": "No se pudo ensamblar el video MP4 audiodescrito."}), 500
+
+        return send_file(
+            export_mp4_path,
+            as_attachment=True,
+            download_name=f"video_audiodescrito_{safe_pid}.mp4",
+            mimetype="video/mp4"
+        )
+    except Exception as e:
+        traceback.print_exc()
+        return jsonify({"status": "error", "message": f"No se pudo exportar el video MP4: {str(e)}"}), 500
+
+
+def preparar_video_original_y_pista_ad_catalogo(project_id, video_url, bloques, ad_volume, dest_video_orig_path, dest_ad_track_path):
+    """
+    Prepara los DOS archivos separados para el reproductor de video de CineParaCiegos.com:
+    1. dest_video_orig_path: Video .MP4 original (con su audio original intacto, sin audiodescripción quemada).
+    2. dest_ad_track_path: Pista .MP3 sincronizada exclusivamente con las voces de audiodescripción y silencios exactos.
+    De este modo, en CineParaCiegos.com la audiodescripción viene ACTIVADA por defecto para personas ciegas,
+    y cualquier espectador puede desactivarla o activarla en tiempo real desde el reproductor.
+    """
+    safe_pid = _sanitizar_project_id(project_id)
+    os.makedirs(os.path.dirname(dest_video_orig_path), exist_ok=True)
+    os.makedirs(os.path.dirname(dest_ad_track_path), exist_ok=True)
+
+    local_existing = _resolver_video_local_proyecto(safe_pid, video_url)
+    if local_existing:
+        src_video_path = local_existing
+    else:
+        if not video_url:
+            raise RuntimeError("No se encontró el archivo de video del proyecto.")
+        src_video_path = os.path.join(CATALOGO_VIDEOS_DIR, f"{safe_pid}_original.mp4")
+        descargar_video(video_url, src_video_path)
+
+    # 1. Copiar video original limpio (con +faststart garantizado si no venía del catálogo optimizado)
+    if os.path.abspath(src_video_path) != os.path.abspath(dest_video_orig_path):
+        tmp_v = dest_video_orig_path + ".tmp.mp4"
+        shutil.copy2(src_video_path, tmp_v)
+        if not src_video_path.startswith(os.path.abspath(CATALOGO_VIDEOS_DIR)):
+            optimizar_video_web(tmp_v, max_duracion_seg=None)
+        os.replace(tmp_v, dest_video_orig_path)
+
+    duracion_total = detectar_duracion_segundos(dest_video_orig_path)
+
+    # 2. Generar pista sincronizada exclusiva de audiodescripción (silencio base + bloques IA en sus segundos exactos)
+    temp_wav = os.path.join(TEMP_DIR, f"ad_only_{safe_pid}_{uuid.uuid4().hex}.wav")
+    temp_mp3 = dest_ad_track_path + ".tmp.mp3"
+    rutas_archivos_ad = []
+    pistas_ad = []
+
+    try:
+        ad_vol = max(0.0, min(2.0, float(ad_volume if ad_volume is not None else 1.0)))
+    except (TypeError, ValueError):
+        ad_vol = 1.0
+
+    try:
+        bloques_ordenados = sorted(bloques or [], key=lambda x: float(x.get("start", 0) or 0))
+        for i, bloque in enumerate(bloques_ordenados):
+            texto = str(bloque.get("text") or "").strip()
+            if not texto:
+                continue
+            inicio_clip = max(0.0, float(bloque.get("start", 0) or 0.0))
+            voz_id = str(bloque.get("voice") or "es-MX-JorgeNeural").strip()
+            rate = str(bloque.get("rate") or "+0%").strip()
+
+            path_audio = generar_audio_pro(texto, i, voz_id, proyecto_id=safe_pid, rate=rate)
+            if not path_audio or not os.path.exists(path_audio):
+                continue
+
+            rutas_archivos_ad.append(path_audio)
+            ad_clip = AudioFileClip(path_audio)
+            if ad_vol != 1.0:
+                ad_clip = ad_clip.volumex(ad_vol)
+            ad_clip = ad_clip.set_start(inicio_clip)
+            pistas_ad.append(ad_clip)
+
+        if duracion_total <= 0:
+            duracion_total = max([float(b.get("end", 0) or 0) for b in bloques_ordenados] + [10.0])
+
+        def _silencio_base(t):
+            if isinstance(t, np.ndarray):
+                return np.zeros((len(t), 2))
+            return np.zeros(2)
+
+        pista_silencio = AudioClip(_silencio_base, duration=duracion_total)
+        pista_silencio.fps = 44100
+
+        pista_ad_compuesta = CompositeAudioClip([pista_silencio] + pistas_ad)
+        pista_ad_compuesta.duration = duracion_total
+        pista_ad_compuesta.fps = 44100
+        pista_ad_compuesta.write_audiofile(temp_wav, fps=44100, codec="pcm_s16le", verbose=False, logger=None)
+
+        cmd_ff = [
+            "ffmpeg", "-y",
+            "-i", temp_wav,
+            "-vn",
+            "-acodec", "libmp3lame",
+            "-b:a", "96k",
+            "-ar", "44100",
+            temp_mp3
+        ]
+        res = subprocess.run(cmd_ff, capture_output=True, text=True, timeout=600)
+        if res.returncode != 0 or not os.path.exists(temp_mp3) or os.path.getsize(temp_mp3) < 300:
+            raise RuntimeError(f"FFmpeg falló al codificar pista AD sincronizada: {res.stderr[-250:]}")
+
+        os.replace(temp_mp3, dest_ad_track_path)
+        return duracion_total
+    finally:
+        for clip in pistas_ad:
+            try:
+                clip.close()
+            except Exception:
+                pass
+        for p_tmp in [temp_wav, temp_mp3] + rutas_archivos_ad:
+            if p_tmp and os.path.exists(p_tmp):
+                try:
+                    os.remove(p_tmp)
+                except Exception:
+                    pass
+
+
+@app.route('/api/admin/catalogo/cola', methods=['GET', 'OPTIONS'])
+def api_admin_listar_cola_catalogo():
+    """
+    Devuelve al Administrador todas las solicitudes de colaboradores guardadas en el servidor
+    (meta_*.json y Redis) para que siempre sean visibles en el Panel Admin y Dashboard Admin.
+    """
+    if request.method == 'OPTIONS':
+        resp = Response()
+        resp.headers['Access-Control-Allow-Origin'] = '*'
+        resp.headers['Access-Control-Allow-Methods'] = 'GET, OPTIONS'
+        resp.headers['Access-Control-Allow-Headers'] = '*'
+        return resp
+
+    try:
+        auth_info = verificar_token_firebase_request()
+        if auth_info["email"] != ADMIN_EMAIL:
+            return jsonify({"status": "error", "message": "No tienes permisos para consultar esta sección."}), 403
+
+        items_map = {}
+        if os.path.exists(CATALOGO_DIR):
+            for fn in os.listdir(CATALOGO_DIR):
+                if fn.startswith("meta_") and fn.endswith(".json"):
+                    full_p = os.path.join(CATALOGO_DIR, fn)
+                    try:
+                        with open(full_p, "r", encoding="utf-8") as f_m:
+                            m_data = json.load(f_m)
+                        pid = m_data.get("proyecto_id") or fn[5:-5]
+                        estado_m = m_data.get("estado") or "en_revision"
+                        items_map[pid] = {
+                            "id": pid,
+                            "proyecto_id": pid,
+                            "publicada": (estado_m == "publicada"),
+                            "estado": estado_m,
+                            "uid_creador": m_data.get("uid_creador", ""),
+                            "email_creador": m_data.get("email_creador", ""),
+                            "titulo": m_data.get("titulo", "Sin título"),
+                            "sinopsis": m_data.get("sinopsis", ""),
+                            "genero": m_data.get("genero", "Cortometraje"),
+                            "duracion": m_data.get("duracion", ""),
+                            "duracion_segundos": m_data.get("duracion_segundos", 0),
+                            "tipo_medio": m_data.get("tipo_medio", "audio"),
+                            "audio_url": m_data.get("audio_url", ""),
+                            "video_url": m_data.get("video_url", ""),
+                            "ad_track_url": m_data.get("ad_track_url", ""),
+                            "portada_url": m_data.get("portada_url") or m_data.get("portada_fallback_str") or "",
+                            "portada_directa_url": m_data.get("portada_fallback_str") or "",
+                            "custom_audio_url": m_data.get("custom_audio_url") or "",
+                            "submitted_at": m_data.get("submitted_at", 0)
+                        }
+                    except Exception:
+                        pass
+
+        return jsonify({"status": "success", "items": list(items_map.values())}), 200
+    except PermissionError as pe:
+        return jsonify({"status": "error", "message": str(pe)}), 401
+    except Exception as e:
+        return jsonify({"status": "error", "message": str(e)}), 500
+
+
+# ==============================================================================
+# CATÁLOGO DE PERFILES INDEPENDIENTES (COLABORADORES Y EQUIPO EN CINEPARACIEGOS.COM)
+# ==============================================================================
+def _ruta_perfiles_catalogo():
+    return os.path.join(CATALOGO_DIR, "perfiles_cineparaciegos.json")
+
+def _leer_perfiles_catalogo():
+    p = _ruta_perfiles_catalogo()
+    if os.path.exists(p):
+        try:
+            with open(p, "r", encoding="utf-8") as f:
+                data = json.load(f)
+                return data if isinstance(data, list) else []
+        except Exception:
+            return []
+    return []
+
+def _guardar_perfiles_catalogo(lista):
+    os.makedirs(CATALOGO_DIR, exist_ok=True)
+    p = _ruta_perfiles_catalogo()
+    tmp_p = p + ".tmp"
+    with open(tmp_p, "w", encoding="utf-8") as f:
+        json.dump(lista, f, ensure_ascii=False, indent=2)
+    os.replace(tmp_p, p)
+
+def _optimizar_foto_perfil_webp(dest_webp_path, raw_bytes=None, foto_url=None):
+    """Recorta al centro en proporción cuadrada 1:1 (400x400) para lucir nítida en máscara circular."""
+    img_bytes = raw_bytes
+    if not img_bytes and foto_url:
+        s = str(foto_url).strip()
+        if s.startswith("http://") or s.startswith("https://"):
+            with httpx.Client(trust_env=False, timeout=15.0, follow_redirects=True) as client:
+                r = client.get(s)
+                if r.status_code == 200 and len(r.content) > 300:
+                    img_bytes = r.content
+    if not img_bytes:
+        return False
+
+    im = Image.open(io.BytesIO(img_bytes))
+    try:
+        im = ImageOps.exif_transpose(im)
+    except Exception:
+        pass
+    if im.mode != "RGB":
+        im = im.convert("RGB")
+    im_sq = ImageOps.fit(im, (400, 400), method=Image.Resampling.LANCZOS)
+    os.makedirs(os.path.dirname(dest_webp_path), exist_ok=True)
+    tmp_w = dest_webp_path + ".tmp.webp"
+    im_sq.save(tmp_w, format="WEBP", quality=84, method=6)
+    os.replace(tmp_w, dest_webp_path)
+    return True
+
+@app.route('/api/catalogo/perfiles', methods=['GET', 'OPTIONS'])
+def api_listar_perfiles_catalogo():
+    """Lista públicamente los perfiles independientes de colaboradores e integrantes del proyecto."""
+    if request.method == 'OPTIONS':
+        resp = Response()
+        resp.headers['Access-Control-Allow-Origin'] = '*'
+        resp.headers['Access-Control-Allow-Methods'] = 'GET, OPTIONS'
+        resp.headers['Access-Control-Allow-Headers'] = '*'
+        return resp
+    return jsonify({"status": "success", "perfiles": _leer_perfiles_catalogo()}), 200
+
+@app.route('/api/admin/catalogo/perfiles', methods=['POST', 'OPTIONS'])
+def api_admin_crear_perfil_catalogo():
+    """Permite al Administrador agregar un perfil independiente (Foto circular + Nombre + Título + Descripción breve)."""
+    if request.method == 'OPTIONS':
+        resp = Response()
+        resp.headers['Access-Control-Allow-Origin'] = '*'
+        resp.headers['Access-Control-Allow-Methods'] = 'POST, OPTIONS'
+        resp.headers['Access-Control-Allow-Headers'] = '*'
+        return resp
+
+    try:
+        auth_info = verificar_token_firebase_request()
+        if auth_info["email"] != ADMIN_EMAIL:
+            return jsonify({"status": "error", "message": "No tienes permisos para agregar perfiles."}), 403
+
+        foto_bytes = None
+        foto_url_input = ""
+        if request.content_type and "multipart/form-data" in request.content_type.lower():
+            form = request.form
+            nombre = (form.get("nombre") or "").strip()
+            titulo = (form.get("titulo") or "").strip()
+            descripcion = (form.get("descripcion") or "").strip()
+            foto_url_input = (form.get("foto_url") or "").strip()
+            f_obj = request.files.get("foto")
+            if f_obj and f_obj.filename:
+                foto_bytes = f_obj.read()
+        else:
+            body = (request.json if request.is_json else {}) or {}
+            nombre = str(body.get("nombre") or "").strip()
+            titulo = str(body.get("titulo") or "").strip()
+            descripcion = str(body.get("descripcion") or "").strip()
+            foto_url_input = str(body.get("foto_url") or "").strip()
+
+        if not nombre or not titulo or not descripcion:
+            return jsonify({"status": "error", "message": "Completa Nombre, Título y Descripción breve."}), 400
+
+        perfil_id = f"pf_{int(time.time())}_{uuid.uuid4().hex[:6]}"
+        foto_final_url = ""
+        if foto_bytes or foto_url_input:
+            webp_name = f"perfil_{perfil_id}.webp"
+            webp_path = os.path.join(CATALOGO_DIR, webp_name)
+            try:
+                if _optimizar_foto_perfil_webp(webp_path, raw_bytes=foto_bytes, foto_url=foto_url_input):
+                    foto_final_url = f"{PUBLIC_API_URL}/api/catalogo/media/{webp_name}?v={int(time.time())}"
+                elif foto_url_input:
+                    foto_final_url = foto_url_input
+            except Exception as e_img:
+                print(f"[Perfil Foto Warning] {e_img}", flush=True)
+                if foto_url_input:
+                    foto_final_url = foto_url_input
+
+        nuevo_perfil = {
+            "id": perfil_id,
+            "nombre": nombre,
+            "titulo": titulo,
+            "descripcion": descripcion,
+            "foto_url": foto_final_url,
+            "created_at": int(time.time())
+        }
+        perfiles = _leer_perfiles_catalogo()
+        perfiles.append(nuevo_perfil)
+        _guardar_perfiles_catalogo(perfiles)
+
+        return jsonify({
+            "status": "success",
+            "message": f"Perfil de {nombre} agregado correctamente.",
+            "perfil": nuevo_perfil
+        }), 200
+    except PermissionError as pe:
+        return jsonify({"status": "error", "message": str(pe)}), 401
+    except Exception as e:
+        traceback.print_exc()
+        return jsonify({"status": "error", "message": "No se pudo guardar el perfil."}), 500
+
+@app.route('/api/admin/catalogo/perfiles/<perfil_id>', methods=['DELETE', 'POST', 'OPTIONS'])
+def api_admin_eliminar_perfil_catalogo(perfil_id):
+    """Permite al Administrador eliminar un perfil independiente del catálogo."""
+    if request.method == 'OPTIONS':
+        resp = Response()
+        resp.headers['Access-Control-Allow-Origin'] = '*'
+        resp.headers['Access-Control-Allow-Methods'] = 'DELETE, POST, OPTIONS'
+        resp.headers['Access-Control-Allow-Headers'] = '*'
+        return resp
+
+    try:
+        auth_info = verificar_token_firebase_request()
+        if auth_info["email"] != ADMIN_EMAIL:
+            return jsonify({"status": "error", "message": "No tienes permisos para eliminar perfiles."}), 403
+
+        safe_id = _sanitizar_project_id(perfil_id)
+        perfiles = _leer_perfiles_catalogo()
+        nuevos = [p for p in perfiles if p.get("id") != safe_id]
+        _guardar_perfiles_catalogo(nuevos)
+
+        webp_path = os.path.join(CATALOGO_DIR, f"perfil_{safe_id}.webp")
+        if os.path.exists(webp_path):
+            try:
+                os.remove(webp_path)
+            except Exception:
+                pass
+
+        return jsonify({"status": "success", "message": "Perfil eliminado correctamente.", "id": safe_id}), 200
+    except PermissionError as pe:
+        return jsonify({"status": "error", "message": str(pe)}), 401
+    except Exception as e:
+        return jsonify({"status": "error", "message": "No se pudo eliminar el perfil."}), 500
 
 if __name__ == '__main__':
     port = int(os.environ.get("FLASK_PORT", 5000))
