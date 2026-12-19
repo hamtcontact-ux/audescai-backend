@@ -3472,6 +3472,14 @@ def api_solicitar_publicacion(project_id):
             return jsonify({"status": "error", "message": "El proyecto indicado no existe o no pertenece a tu cuenta."}), 404
 
         proj_owner_field = str(existing_proj.get("uid") or existing_proj.get("owner_uid") or "").strip()
+        if not is_super and (
+            existing_proj.get("administrador_controla") is True or
+            existing_proj.get("estado_publicacion") in ("en_revision", "publicada")
+        ):
+            return jsonify({
+                "status": "error",
+                "message": "Este proyecto ya está bajo control del administrador y no admite nuevos cambios del colaborador."
+            }), 403
         if not is_super and proj_owner_field and proj_owner_field != caller_uid:
             return jsonify({
                 "status": "error",
@@ -3576,6 +3584,7 @@ def api_solicitar_publicacion(project_id):
             "proyecto_id": safe_pid,
             "uid_creador": target_uid,
             "email_creador": target_email,
+            "administrador_controla": True,
             "titulo": titulo,
             "sinopsis": sinopsis,
             "genero": genero,
@@ -3600,6 +3609,7 @@ def api_solicitar_publicacion(project_id):
         # 1. Actualizar estado_publicacion='en_revision' y datos del formulario en el proyecto del colaborador
         proyecto_revision_fields = {
             "estado_publicacion": "en_revision",
+            "administrador_controla": True,
             "titulo_publicacion": titulo,
             "sinopsis_publicacion": sinopsis,
             "genero_publicacion": genero,
@@ -3623,6 +3633,7 @@ def api_solicitar_publicacion(project_id):
             "publicada": False,
             "estado": "en_revision",
             "uid_creador": target_uid,
+            "administrador_controla": True,
             "email_creador": target_email,
             "titulo": titulo,
             "sinopsis": sinopsis,
@@ -3675,6 +3686,94 @@ def api_solicitar_publicacion(project_id):
     except Exception as e:
         traceback.print_exc()
         return jsonify({"status": "error", "message": "No se pudo enviar la película a revisión en este momento. Inténtalo de nuevo."}), 500
+
+
+@app.route('/api/admin/catalogo/<project_id>/compartir', methods=['POST', 'OPTIONS'])
+def api_admin_compartir_catalogo(project_id):
+    """Asigna un proyecto administrado a una cuenta Firebase con permiso exclusivo de lectura."""
+    if request.method == 'OPTIONS':
+        resp = Response()
+        resp.headers['Access-Control-Allow-Origin'] = '*'
+        resp.headers['Access-Control-Allow-Methods'] = 'POST, OPTIONS'
+        resp.headers['Access-Control-Allow-Headers'] = '*'
+        return resp
+
+    try:
+        auth_info = verificar_token_firebase_request()
+        if auth_info["email"] != ADMIN_EMAIL:
+            return jsonify({"status": "error", "message": "No tienes permisos para asignar proyectos."}), 403
+
+        body = (request.json if request.is_json else {}) or {}
+        recipient_email = str(body.get("email") or "").strip().lower()
+        if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", recipient_email):
+            return jsonify({"status": "error", "message": "Introduce un correo electrónico válido."}), 400
+        if recipient_email == ADMIN_EMAIL:
+            return jsonify({"status": "error", "message": "El administrador ya tiene acceso a este proyecto."}), 400
+
+        try:
+            safe_pid = _sanitizar_project_id(project_id)
+        except ValueError as invalid_id:
+            return jsonify({"status": "error", "message": str(invalid_id)}), 400
+        _asegurar_credenciales_admin_sdk()
+        catalog_doc = firestore_get_doc(f"catalogo_peliculas/{safe_pid}") or {}
+        creator_uid = str(catalog_doc.get("uid_creador") or "").strip()
+        if not creator_uid:
+            return jsonify({"status": "error", "message": "No se encontró el proyecto original para asignar."}), 404
+        if not firestore_get_doc(f"usuarios/{creator_uid}/proyectos/{safe_pid}"):
+            return jsonify({"status": "error", "message": "El proyecto original ya no está disponible."}), 404
+
+        try:
+            recipient = fb_auth.get_user_by_email(recipient_email, app=_FIREBASE_PRIVILEGED_APP)
+        except fb_auth.UserNotFoundError:
+            return jsonify({"status": "error", "message": "No existe una cuenta de AudescAI con ese correo."}), 404
+        if recipient.disabled:
+            return jsonify({"status": "error", "message": "La cuenta de destino está deshabilitada."}), 400
+
+        old_viewer_uid = str(catalog_doc.get("lector_uid") or "").strip()
+        firestore_admin_upsert_doc(
+            f"usuarios/{creator_uid}/proyectos/{safe_pid}",
+            {"administrador_controla": True}
+        )
+        share_doc = {
+            "proyecto_id": safe_pid,
+            "owner_uid": creator_uid,
+            "titulo": catalog_doc.get("titulo") or "Proyecto compartido",
+            "shared_by_email": ADMIN_EMAIL,
+            "recipient_email": recipient_email,
+            "access": "read",
+            "shared_by": auth_info["uid"],
+            "createdAt": "__SERVER_TIMESTAMP__"
+        }
+        firestore_admin_upsert_doc(
+            f"usuarios/{recipient.uid}/proyectos_compartidos/{safe_pid}",
+            share_doc
+        )
+
+        if old_viewer_uid and old_viewer_uid != recipient.uid:
+            firestore_delete_doc(f"usuarios/{old_viewer_uid}/proyectos_compartidos/{safe_pid}")
+
+        firestore_admin_upsert_doc(
+            f"catalogo_peliculas/{safe_pid}",
+            {
+                "administrador_controla": True,
+                "lector_uid": recipient.uid,
+                "lector_email": recipient_email,
+                "updatedAt": "__SERVER_TIMESTAMP__"
+            }
+        )
+        return jsonify({
+            "status": "success",
+            "message": f"Proyecto asignado a {recipient_email} con acceso de solo lectura.",
+            "proyecto_id": safe_pid,
+            "lector_email": recipient_email
+        }), 200
+    except PermissionError as pe:
+        return jsonify({"status": "error", "message": str(pe)}), 401
+    except ServiceAccountNotConfiguredError as sa_err:
+        return jsonify({"status": "error", "message": str(sa_err)}), 503
+    except Exception as e:
+        traceback.print_exc()
+        return jsonify({"status": "error", "message": f"No se pudo asignar el proyecto: {str(e)}"}), 500
 
 
 def _resolver_insumos_proyecto_catalogo(safe_pid, admin_token, override_uid_creador=""):
@@ -4107,6 +4206,13 @@ def api_admin_quitar_catalogo(project_id):
         insumos = _resolver_insumos_proyecto_catalogo(safe_pid, auth_info["raw_token"])
 
         if eliminar_definitivo:
+            catalog_doc = firestore_get_doc(f"catalogo_peliculas/{safe_pid}", bearer_token=auth_info["raw_token"]) or {}
+            viewer_uid = str(catalog_doc.get("lector_uid") or "").strip()
+            if viewer_uid:
+                firestore_delete_doc(
+                    f"usuarios/{viewer_uid}/proyectos_compartidos/{safe_pid}",
+                    bearer_token=auth_info["raw_token"]
+                )
             for ext in (".mp3", ".mp4", "_video_orig.mp4", "_ad_track.mp3", ".webp", "_preview.mp3", "_preview.webp", "_custom_ad.mp3"):
                 fp = os.path.join(CATALOGO_DIR, f"{safe_pid}{ext}")
                 if os.path.exists(fp):
@@ -4708,6 +4814,7 @@ def api_admin_listar_cola_catalogo():
                 "publicada": item["publicada"],
                 "estado": item["estado"],
                 "uid_creador": item.get("uid_creador") or "",
+                "administrador_controla": bool(item.get("administrador_controla")),
                 "email_creador": item.get("email_creador") or "",
                 "titulo": item.get("titulo") or "Sin título",
                 "sinopsis": item.get("sinopsis") or "",
@@ -4728,6 +4835,7 @@ def api_admin_listar_cola_catalogo():
                 "video_preservado": bool(item["video_source_url"]),
                 "bloques_ad_guardados": bloques_count,
                 "submitted_at": item.get("submitted_at") or 0,
+                "lector_email": item.get("lector_email") or "",
                 "anio": item.get("anio") or datetime.now(timezone.utc).year
             })
         return jsonify({"status": "success", "items": items}), 200

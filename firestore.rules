@@ -18,6 +18,21 @@ service cloud.firestore {
       return isAuthenticated() && request.auth.uid == uid;
     }
 
+    function canReadSharedProject(uid, projectId) {
+      return isAuthenticated() && isEmailVerified() &&
+        exists(/databases/$(database)/documents/usuarios/$(request.auth.uid)/proyectos_compartidos/$(projectId)) &&
+        get(/databases/$(database)/documents/usuarios/$(request.auth.uid)/proyectos_compartidos/$(projectId)).data.owner_uid == uid;
+    }
+
+    function isAdminControlledProject(uid, projectId) {
+      let projectPath = /databases/$(database)/documents/usuarios/$(uid)/proyectos/$(projectId);
+      return exists(projectPath) &&
+        (
+          ("administrador_controla" in get(projectPath).data && get(projectPath).data.administrador_controla == true) ||
+          ("estado_publicacion" in get(projectPath).data && get(projectPath).data.estado_publicacion in ["en_revision", "publicada"])
+        );
+    }
+
     function isColaborador() {
       return isAuthenticated() &&
         exists(/databases/$(database)/documents/usuarios/$(request.auth.uid)) &&
@@ -82,18 +97,27 @@ service cloud.firestore {
 
       // Proyectos del usuario: lectura si es dueño; escritura EXIGE cuenta de correo verificada
       match /proyectos/{proyectoId} {
-        allow read: if isOwner(uid) || isSuperAdmin();
-        allow write: if (isOwner(uid) && isEmailVerified()) || isSuperAdmin();
+        allow read: if isOwner(uid) || isSuperAdmin() || canReadSharedProject(uid, proyectoId);
+        allow create: if (isOwner(uid) && isEmailVerified()) || isSuperAdmin();
+        allow update, delete: if isSuperAdmin() ||
+          (isOwner(uid) && isEmailVerified() && !isAdminControlledProject(uid, proyectoId));
 
         match /bloques/{bloqueId} {
-          allow read: if isOwner(uid) || isSuperAdmin();
-          allow write: if (isOwner(uid) && isEmailVerified()) || isSuperAdmin();
+          allow read: if isOwner(uid) || isSuperAdmin() || canReadSharedProject(uid, proyectoId);
+          allow write: if isSuperAdmin() ||
+            (isOwner(uid) && isEmailVerified() && !isAdminControlledProject(uid, proyectoId));
         }
 
         match /copias_seguridad/{copiaId} {
           allow read: if isOwner(uid) || isSuperAdmin();
-          allow write: if (isOwner(uid) && isEmailVerified()) || isSuperAdmin();
+          allow write: if isSuperAdmin() ||
+            (isOwner(uid) && isEmailVerified() && !isAdminControlledProject(uid, proyectoId));
         }
+      }
+
+      match /proyectos_compartidos/{proyectoId} {
+        allow read: if isOwner(uid) && isEmailVerified();
+        allow write: if false;
       }
     }
   }

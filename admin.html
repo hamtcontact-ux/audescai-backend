@@ -2451,7 +2451,9 @@
                                     <span>Usuario origen: <strong class="text-zinc-200 font-mono">${email}</strong></span>
                                     ${item.duracion ? `<span class="text-zinc-500">· ${escapeHtmlSafe(item.duracion)}</span>` : ''}
                                 </p>
+                                ${item.administrador_controla ? `<p class="text-[11px] text-amber-300">Proyecto bajo control del administrador.</p>` : ''}
                                 ${!isPublished ? `<p class="text-[11px] text-zinc-400">Video original vinculado y ${Number(item.bloques_ad_guardados ?? item.bloques_count ?? 0)} bloques de audiodescripción guardados.</p>` : ''}
+                                ${item.lector_email ? `<p class="text-[11px] text-accent">Acceso de solo lectura: ${escapeHtmlSafe(item.lector_email)}</p>` : ''}
                             </div>
 
                             <div class="flex flex-wrap items-center gap-2 shrink-0">
@@ -2461,6 +2463,12 @@
                                         <span class="material-symbols-outlined text-[16px] text-accent">movie_edit</span>
                                         <span>Abrir proyecto</span>
                                     </a>
+                                ` : ''}
+                                ${item.uid_creador ? `
+                                    <button type="button" onclick="window.asignarAdminCatalogItem('${pid}')"
+                                        class="px-3 py-2 rounded-xl bg-accent/15 hover:bg-accent/25 border border-accent/30 text-accent text-xs font-bold transition-all">
+                                        ${item.lector_email ? 'Cambiar lector' : 'Asignar solo lectura'}
+                                    </button>
                                 ` : ''}
 
                                 ${isPublished ? `
@@ -2560,6 +2568,35 @@
                 modal.classList.remove('opacity-0');
                 document.getElementById('acf-titulo')?.focus();
             }, 20);
+        };
+
+        window.asignarAdminCatalogItem = async function(projectId) {
+            if (!auth.currentUser) return;
+            const item = catalogoItemsCache.get(projectId);
+            if (!item) return;
+            const email = prompt('Correo de la cuenta AudescAI que tendrá acceso de solo lectura:', item.lector_email || '');
+            if (email === null || !email.trim()) return;
+            if (item.lector_email && item.lector_email.toLowerCase() !== email.trim().toLowerCase() &&
+                !confirm(`El acceso actual de ${item.lector_email} será reemplazado. ¿Continuar?`)) return;
+
+            try {
+                const idToken = await auth.currentUser.getIdToken(true);
+                const response = await fetch(`${FLASK_API}/api/admin/catalogo/${encodeURIComponent(projectId)}/compartir`, {
+                    method: 'POST',
+                    headers: {
+                        'Authorization': `Bearer ${idToken}`,
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({ email })
+                });
+                const data = await response.json().catch(() => ({}));
+                if (!response.ok) throw new Error(data.message || `Error (${response.status})`);
+                showToast(data.message || 'Proyecto asignado en modo solo lectura.', 'success');
+                await loadCatalogoQueueRealtime();
+            } catch (error) {
+                console.error('Error asignando proyecto en modo solo lectura:', error);
+                showToast(error.message || 'No se pudo asignar el proyecto.', 'error');
+            }
         };
 
         window.closeAdminCatalogForm = function() {

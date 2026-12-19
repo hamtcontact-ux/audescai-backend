@@ -3945,6 +3945,11 @@
                     return;
                 }
                 const isSuper = currentEditorUserRole === 'admin';
+                const meta = window._currentProjectMeta || {};
+                if (!isSuper && (meta.administrador_controla === true || ['en_revision', 'publicada'].includes(estadoPub))) {
+                    openPublishBtn.className = 'hidden';
+                    return;
+                }
                 if (estadoPub === 'publicada') {
                     publishBtnLabel.textContent = isSuper ? 'Editar en CineParaCiegos' : 'Publicado en Catálogo';
                     publishBtnIcon.textContent = 'verified';
@@ -3977,6 +3982,10 @@
                 }
 
                 const meta = window._currentProjectMeta || {};
+                if (!isSuper && (meta.administrador_controla === true || ['en_revision', 'publicada'].includes(meta.estado_publicacion))) {
+                    showToast('Este proyecto ya está bajo control del administrador y no admite cambios del colaborador.', 'warn');
+                    return;
+                }
                 const portadaUrlInp = document.getElementById('publish-portada-url-input');
                 const audioUrlInp = document.getElementById('publish-audio-url-input');
                 const audioFileInp = document.getElementById('publish-audio-file-input');
