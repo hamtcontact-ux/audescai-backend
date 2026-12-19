@@ -2462,6 +2462,11 @@
                                         <span class="material-symbols-outlined text-[16px] text-accent">movie_edit</span>
                                         <span>Abrir proyecto</span>
                                     </a>
+                                    <button type="button" onclick="window.compartirAdminCatalogItem('${pid}', this)"
+                                        class="px-3.5 py-2 rounded-xl bg-surface-container hover:bg-white/10 border border-white/15 text-zinc-200 hover:text-white text-xs font-bold flex items-center gap-1.5 transition-all">
+                                        <span class="material-symbols-outlined text-[16px] text-accent">ios_share</span>
+                                        <span>Compartir</span>
+                                    </button>
                                 ` : ''}
                                 ${isPublished ? `
                                     <button type="button" onclick="window.openAdminCatalogForm('${pid}')"
@@ -2556,6 +2561,59 @@
                 modal.classList.remove('opacity-0');
                 document.getElementById('acf-titulo')?.focus();
             }, 20);
+        };
+
+        window.compartirAdminCatalogItem = async function(projectId, btnEl) {
+            if (!auth.currentUser) return;
+            const item = catalogoItemsCache.get(projectId);
+            if (!item || !item.uid_creador) return;
+
+            const originalHtml = btnEl.innerHTML;
+            btnEl.disabled = true;
+            try {
+                const snapshot = await db.collection('usuarios').where('role', '==', 'colaborador').get();
+                const collaborators = snapshot.docs
+                    .map(doc => ({ ...(doc.data() || {}), uid: doc.id }))
+                    .filter(user => user.uid !== item.uid_creador && user.email);
+                if (collaborators.length === 0) {
+                    showToast('No hay otros colaboradores activos para recibir el proyecto.', 'error');
+                    return;
+                }
+
+                const choices = collaborators
+                    .map((user, index) => `${index + 1}. ${String(user.email).replace(/[\r\n]/g, ' ')}`)
+                    .join('\n');
+                const selection = prompt(`Colaboradores actuales:\n${choices}\n\nEscribe el número del nuevo propietario:`);
+                if (selection === null) return;
+                if (!/^\d+$/.test(selection.trim())) throw new Error('Selecciona el número de un colaborador de la lista.');
+                const recipient = collaborators[Number(selection.trim()) - 1];
+                if (!recipient) throw new Error('El número seleccionado no corresponde a un colaborador.');
+                if (!confirm(`¿Transferir "${item.titulo || projectId}" de ${item.email_creador || 'su propietario actual'} a ${recipient.email}? El proyecto dejará el dashboard actual, no se duplicará y conservará su estado de publicación.`)) return;
+
+                btnEl.textContent = 'Compartiendo...';
+                const idToken = await auth.currentUser.getIdToken(true);
+                const response = await fetch(`${FLASK_API}/api/admin/catalogo/${encodeURIComponent(projectId)}/transferir`, {
+                    method: 'POST',
+                    headers: {
+                        'Authorization': `Bearer ${idToken}`,
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({ recipient_uid: recipient.uid })
+                });
+                const data = await response.json().catch(() => ({}));
+                if (!response.ok) throw new Error(data.message || `Error (${response.status})`);
+                showToast(data.message || 'Proyecto transferido al nuevo colaborador.', 'success');
+                if (data.warning) showToast(data.warning, 'info');
+                await loadCatalogoQueueRealtime();
+            } catch (error) {
+                console.error('Error transfiriendo proyecto:', error);
+                showToast(error.message || 'No se pudo transferir el proyecto.', 'error');
+            } finally {
+                if (btnEl.isConnected) {
+                    btnEl.disabled = false;
+                    btnEl.innerHTML = originalHtml;
+                }
+            }
         };
 
         window.rechazarAdminCatalogItem = async function(projectId, btnEl) {

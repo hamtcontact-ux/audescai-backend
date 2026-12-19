@@ -2293,6 +2293,11 @@
                                             <span class="material-symbols-outlined text-[15px] text-accent">movie_edit</span>
                                             <span>Abrir proyecto</span>
                                         </a>
+                                        <button type="button" onclick="window.compartirAdminDashCatalogItem('${pid}', this)"
+                                            class="px-3 py-1.5 rounded-xl bg-surface-container hover:bg-white/10 border border-white/15 text-zinc-200 hover:text-white text-xs font-bold flex items-center gap-1.5 transition-all">
+                                            <span class="material-symbols-outlined text-[15px] text-accent">ios_share</span>
+                                            <span>Compartir</span>
+                                        </button>
                                     ` : ''}
                                     ${isPub ? `
                                         <button type="button" onclick="window.openAdminDashCatalogItem('${pid}')"
@@ -2345,6 +2350,59 @@
                     tipo_medio: catItem.tipo_medio || 'audio',
                     isFromAdminQueue: true
                 });
+            };
+
+            window.compartirAdminDashCatalogItem = async function(pid, btnEl) {
+                if (!auth.currentUser) return;
+                const item = dashAdminCatalogCache.get(pid);
+                if (!item || !item.uid_creador) return;
+
+                const originalHtml = btnEl.innerHTML;
+                btnEl.disabled = true;
+                try {
+                    const snapshot = await db.collection('usuarios').where('role', '==', 'colaborador').get();
+                    const collaborators = snapshot.docs
+                        .map(doc => ({ ...(doc.data() || {}), uid: doc.id }))
+                        .filter(user => user.uid !== item.uid_creador && user.email);
+                    if (collaborators.length === 0) {
+                        showToast('No hay otros colaboradores activos para recibir el proyecto.', 'error');
+                        return;
+                    }
+
+                    const choices = collaborators
+                        .map((user, index) => `${index + 1}. ${String(user.email).replace(/[\r\n]/g, ' ')}`)
+                        .join('\n');
+                    const selection = prompt(`Colaboradores actuales:\n${choices}\n\nEscribe el número del nuevo propietario:`);
+                    if (selection === null) return;
+                    if (!/^\d+$/.test(selection.trim())) throw new Error('Selecciona el número de un colaborador de la lista.');
+                    const recipient = collaborators[Number(selection.trim()) - 1];
+                    if (!recipient) throw new Error('El número seleccionado no corresponde a un colaborador.');
+                    if (!confirm(`¿Transferir "${item.titulo || pid}" de ${item.email_creador || 'su propietario actual'} a ${recipient.email}? El proyecto dejará el dashboard actual, no se duplicará y conservará su estado de publicación.`)) return;
+
+                    btnEl.textContent = 'Compartiendo...';
+                    const idToken = await auth.currentUser.getIdToken(true);
+                    const response = await fetch(`${FLASK_API}/api/admin/catalogo/${encodeURIComponent(pid)}/transferir`, {
+                        method: 'POST',
+                        headers: {
+                            'Authorization': `Bearer ${idToken}`,
+                            'Content-Type': 'application/json'
+                        },
+                        body: JSON.stringify({ recipient_uid: recipient.uid })
+                    });
+                    const data = await response.json().catch(() => ({}));
+                    if (!response.ok) throw new Error(data.message || `Error (${response.status})`);
+                    showToast(data.message || 'Proyecto transferido al nuevo colaborador.', 'success');
+                    if (data.warning) showToast(data.warning, 'info');
+                    await loadAdminColaboradoresDashboard();
+                } catch (error) {
+                    console.error('Error transfiriendo proyecto:', error);
+                    showToast(error.message || 'No se pudo transferir el proyecto.', 'error');
+                } finally {
+                    if (btnEl.isConnected) {
+                        btnEl.disabled = false;
+                        btnEl.innerHTML = originalHtml;
+                    }
+                }
             };
 
             window.rechazarAdminDashCatalogItem = async function(pid, btnEl) {
@@ -2718,7 +2776,7 @@
                         <span class="text-[10px] text-emerald-400 font-semibold">Deja vacío para generar automáticamente desde el proyecto</span>
                     </div>
                     <input id="dash-pub-audio-file" type="file" accept=".mp3,.wav,.mp4,audio/mpeg,audio/wav,video/mp4"
-                        class="block w-full text-xs text-zinc-300 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-surface-container-highest file:text-white hover:file:bg-primary cursor-pointer" />
+                        class="block w-full text-xs text-zinc-300 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-primary/20 file:text-primary hover:file:bg-primary/30 cursor-pointer" />
                     <input id="dash-pub-audio-url" type="url" placeholder="O pega una URL directa (opcional)"
                         class="w-full bg-surface-container-high border border-white/10 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-primary" />
                 </div>

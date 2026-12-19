@@ -2697,6 +2697,53 @@ def _firestore_rest_patch(doc_path, data_dict, access_or_id_token):
             raise RuntimeError(f"Firestore REST error ({resp.status_code}) en {doc_path}: {resp.text[:300]}")
     return True
 
+def _firestore_rest_document_name(doc_path):
+    return f"projects/{FIREBASE_PROJECT_ID}/databases/(default)/documents/{doc_path.strip('/')}"
+
+def _firestore_rest_get_raw_doc(doc_path, bearer_token):
+    doc_path = doc_path.strip("/")
+    url = f"https://firestore.googleapis.com/v1/projects/{FIREBASE_PROJECT_ID}/databases/(default)/documents/{doc_path}"
+    headers = {"Authorization": f"Bearer {bearer_token}"}
+    with httpx.Client(trust_env=False, timeout=20.0) as client:
+        resp = client.get(url, headers=headers)
+        if resp.status_code == 404:
+            return None
+        if resp.status_code >= 400:
+            raise RuntimeError(f"Firestore GET error ({resp.status_code}) en {doc_path}: {resp.text[:300]}")
+        return resp.json()
+
+def _firestore_rest_list_raw_collection(collection_path, bearer_token):
+    collection_path = collection_path.strip("/")
+    url = f"https://firestore.googleapis.com/v1/projects/{FIREBASE_PROJECT_ID}/databases/(default)/documents/{collection_path}"
+    headers = {"Authorization": f"Bearer {bearer_token}"}
+    params = {"pageSize": 300}
+    documents = []
+
+    with httpx.Client(trust_env=False, timeout=30.0) as client:
+        while True:
+            resp = client.get(url, params=params, headers=headers)
+            if resp.status_code == 404:
+                return documents
+            if resp.status_code >= 400:
+                raise RuntimeError(f"Firestore LIST error ({resp.status_code}) en {collection_path}: {resp.text[:300]}")
+            payload = resp.json()
+            documents.extend(payload.get("documents", []))
+            next_page_token = payload.get("nextPageToken")
+            if not next_page_token:
+                return documents
+            params["pageToken"] = next_page_token
+
+def _firestore_rest_commit(writes, bearer_token):
+    if not writes:
+        return True
+    url = f"https://firestore.googleapis.com/v1/projects/{FIREBASE_PROJECT_ID}/databases/(default)/documents:commit"
+    headers = {"Authorization": f"Bearer {bearer_token}", "Content-Type": "application/json"}
+    with httpx.Client(trust_env=False, timeout=60.0) as client:
+        resp = client.post(url, json={"writes": writes}, headers=headers)
+        if resp.status_code >= 400:
+            raise RuntimeError(f"Firestore COMMIT error ({resp.status_code}): {resp.text[:400]}")
+    return True
+
 def firestore_admin_upsert_doc(doc_path, data_dict):
     """
     Crea o actualiza (merge) un documento en Firestore EXCLUSIVAMENTE con privilegios de servidor:
@@ -3693,8 +3740,8 @@ def _resolver_insumos_proyecto_catalogo(safe_pid, admin_token, override_uid_crea
     meta = _leer_meta_catalogo(safe_pid)
     cat_doc = firestore_get_doc(f"catalogo_peliculas/{safe_pid}", bearer_token=admin_token) or {}
 
-    uid_creador = override_uid_creador or meta.get("uid_creador") or cat_doc.get("uid_creador") or ""
-    email_creador = meta.get("email_creador") or cat_doc.get("email_creador") or ""
+    uid_creador = override_uid_creador or cat_doc.get("uid_creador") or meta.get("uid_creador") or ""
+    email_creador = cat_doc.get("email_creador") or meta.get("email_creador") or ""
     titulo = meta.get("titulo") or cat_doc.get("titulo") or ""
     sinopsis = meta.get("sinopsis") or cat_doc.get("sinopsis") or ""
     genero = meta.get("genero") or cat_doc.get("genero") or "Cortometraje"
@@ -4250,6 +4297,194 @@ def api_admin_rechazar_catalogo(project_id):
     except Exception as e:
         traceback.print_exc()
         return jsonify({"status": "error", "message": f"Error al rechazar solicitud: {str(e)}"}), 500
+
+
+@app.route('/api/admin/catalogo/<project_id>/transferir', methods=['POST', 'OPTIONS'])
+def api_admin_transferir_catalogo(project_id):
+    """Transfiere el proyecto completo a otro colaborador, conservando su ID y estado."""
+    if request.method == 'OPTIONS':
+        resp = Response()
+        resp.headers['Access-Control-Allow-Origin'] = '*'
+        resp.headers['Access-Control-Allow-Methods'] = 'POST, OPTIONS'
+        resp.headers['Access-Control-Allow-Headers'] = '*'
+        return resp
+
+    try:
+        auth_info = verificar_token_firebase_request()
+        if auth_info["email"] != ADMIN_EMAIL:
+            return jsonify({"status": "error", "message": "No tienes permisos para transferir proyectos."}), 403
+
+        safe_pid = _sanitizar_project_id(project_id)
+        body = (request.json if request.is_json else {}) or {}
+        recipient_uid = str(body.get("recipient_uid") or "").strip()
+        if not recipient_uid or "/" in recipient_uid:
+            return jsonify({"status": "error", "message": "Debes seleccionar el colaborador que recibirá el proyecto."}), 400
+
+        catalog_doc = firestore_get_doc(
+            f"catalogo_peliculas/{safe_pid}",
+            bearer_token=auth_info["raw_token"]
+        )
+        if not catalog_doc:
+            return jsonify({"status": "error", "message": "No se encontró el proyecto en el catálogo administrativo."}), 404
+
+        meta = _leer_meta_catalogo(safe_pid)
+        if not isinstance(meta, dict):
+            meta = {}
+        source_uid = str(catalog_doc.get("uid_creador") or meta.get("uid_creador") or "").strip()
+        if not source_uid or "/" in source_uid:
+            return jsonify({"status": "error", "message": "El proyecto no tiene un colaborador propietario válido."}), 400
+        if source_uid == recipient_uid:
+            return jsonify({"status": "error", "message": "El colaborador seleccionado ya es propietario del proyecto."}), 400
+
+        recipient_profile = firestore_get_doc(
+            f"usuarios/{recipient_uid}",
+            bearer_token=auth_info["raw_token"]
+        )
+        if not recipient_profile or recipient_profile.get("role") != "colaborador":
+            return jsonify({"status": "error", "message": "El destinatario ya no es un colaborador activo."}), 400
+        recipient_email = str(recipient_profile.get("email") or "").strip()
+        if not recipient_email:
+            return jsonify({"status": "error", "message": "El colaborador destinatario no tiene un correo válido."}), 400
+
+        source_path = f"usuarios/{source_uid}/proyectos/{safe_pid}"
+        destination_path = f"usuarios/{recipient_uid}/proyectos/{safe_pid}"
+        source_project = _firestore_rest_get_raw_doc(source_path, auth_info["raw_token"])
+        if not source_project:
+            return jsonify({"status": "error", "message": "El proyecto ya no existe en el dashboard del colaborador propietario."}), 404
+        if _firestore_rest_get_raw_doc(destination_path, auth_info["raw_token"]):
+            return jsonify({"status": "error", "message": "El colaborador destinatario ya tiene un proyecto con ese ID; no se modificó ningún dato."}), 409
+
+        subcollections = {}
+        for collection_name in ("bloques", "copias_seguridad"):
+            source_collection_path = f"{source_path}/{collection_name}"
+            destination_collection_path = f"{destination_path}/{collection_name}"
+            source_documents = _firestore_rest_list_raw_collection(source_collection_path, auth_info["raw_token"])
+            destination_documents = _firestore_rest_list_raw_collection(destination_collection_path, auth_info["raw_token"])
+            if destination_documents:
+                return jsonify({"status": "error", "message": "El destino contiene datos asociados a ese ID; no se modificó ningún dato."}), 409
+            subcollections[collection_name] = source_documents
+
+        subdocument_count = sum(len(documents) for documents in subcollections.values())
+        if subdocument_count > 498:
+            return jsonify({
+                "status": "error",
+                "message": "El proyecto contiene demasiados documentos asociados para transferirlo de forma segura en una única operación."
+            }), 413
+
+        destination_project_fields = dict(source_project.get("fields") or {})
+        for field_name in ("uid", "owner_uid", "uid_creador"):
+            if field_name in destination_project_fields:
+                destination_project_fields[field_name] = {"stringValue": recipient_uid}
+        for field_name in ("email", "owner_email", "email_creador"):
+            if field_name in destination_project_fields:
+                destination_project_fields[field_name] = {"stringValue": recipient_email}
+
+        destination_writes = [{
+            "update": {
+                "name": _firestore_rest_document_name(destination_path),
+                "fields": destination_project_fields
+            },
+            "currentDocument": {"exists": False}
+        }]
+        source_document_paths = [source_path]
+        for collection_name, documents in subcollections.items():
+            for document in documents:
+                document_name = str(document.get("name") or "")
+                if not document_name:
+                    raise RuntimeError(f"Firestore no devolvió el nombre de un documento de {collection_name}.")
+                document_id = document_name.rsplit("/", 1)[-1]
+                source_document_paths.append(f"{source_path}/{collection_name}/{document_id}")
+                destination_writes.append({
+                    "update": {
+                        "name": _firestore_rest_document_name(f"{destination_path}/{collection_name}/{document_id}"),
+                        "fields": dict(document.get("fields") or {})
+                    },
+                    "currentDocument": {"exists": False}
+                })
+
+        _firestore_rest_commit(destination_writes, auth_info["raw_token"])
+
+        catalog_path = f"catalogo_peliculas/{safe_pid}"
+        catalog_owner_update = {
+            "update": {
+                "name": _firestore_rest_document_name(catalog_path),
+                "fields": {
+                    "uid_creador": {"stringValue": recipient_uid},
+                    "email_creador": {"stringValue": recipient_email}
+                },
+                "updateMask": {"fieldPaths": ["uid_creador", "email_creador"]}
+            },
+            "currentDocument": {"exists": True}
+        }
+        source_delete_writes = [
+            {"delete": _firestore_rest_document_name(path), "currentDocument": {"exists": True}}
+            for path in source_document_paths
+        ]
+        source_delete_writes.append(catalog_owner_update)
+
+        try:
+            _firestore_rest_commit(source_delete_writes, auth_info["raw_token"])
+        except Exception as transfer_error:
+            rollback_writes = [
+                {"delete": _firestore_rest_document_name(f"{destination_path}/{collection_name}/{document.get('name', '').rsplit('/', 1)[-1]}"),
+                 "currentDocument": {"exists": True}}
+                for collection_name, documents in subcollections.items()
+                for document in documents
+            ]
+            rollback_writes.append({
+                "delete": _firestore_rest_document_name(destination_path),
+                "currentDocument": {"exists": True}
+            })
+            try:
+                _firestore_rest_commit(rollback_writes, auth_info["raw_token"])
+            except Exception as rollback_error:
+                traceback.print_exc()
+                return jsonify({
+                    "status": "error",
+                    "message": (
+                        f"No se completó la transferencia y el proyecto original se conserva, "
+                        f"pero no se pudo limpiar la copia de destino: {rollback_error}"
+                    )
+                }), 500
+            raise RuntimeError(f"No se completó la transferencia; se conservó el proyecto original. {transfer_error}")
+
+        meta["uid_creador"] = recipient_uid
+        meta["email_creador"] = recipient_email
+        warning = ""
+        try:
+            _guardar_meta_catalogo(safe_pid, meta)
+        except Exception as meta_error:
+            warning = "No se pudo actualizar la copia local de metadatos; Firestore conserva al nuevo propietario."
+            print(f"[Transferencia Catálogo Warning] {safe_pid}: {meta_error}", flush=True)
+
+        try:
+            pending_raw = redis_client.hget("catalogo:pending_meta", safe_pid)
+            if pending_raw:
+                pending_meta = json.loads(pending_raw)
+                if isinstance(pending_meta, dict):
+                    pending_meta["uid_creador"] = recipient_uid
+                    pending_meta["email_creador"] = recipient_email
+                    redis_client.hset(
+                        "catalogo:pending_meta",
+                        safe_pid,
+                        json.dumps(pending_meta, ensure_ascii=False)
+                    )
+        except Exception as redis_error:
+            print(f"[Transferencia Catálogo Warning] No se pudo actualizar Redis para {safe_pid}: {redis_error}", flush=True)
+
+        response_data = {
+            "status": "success",
+            "message": f"Proyecto transferido a {recipient_email}; se conservó el estado actual y el mismo ID."
+        }
+        if warning:
+            response_data["warning"] = warning
+        return jsonify(response_data), 200
+
+    except PermissionError as pe:
+        return jsonify({"status": "error", "message": str(pe)}), 401
+    except Exception as e:
+        traceback.print_exc()
+        return jsonify({"status": "error", "message": f"Error al transferir el proyecto: {str(e)}"}), 500
 
 
 @app.route('/api/admin/catalogo/upload-directo-chunk', methods=['POST', 'OPTIONS'])
